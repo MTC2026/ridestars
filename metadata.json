@@ -1,0 +1,6 @@
+{
+  "name": "RIDESTAR",
+  "description": "Ultra-realistic 3D open-world Kerala bus driving simulator with authentic Indian left-hand traffic, intelligent AI, walking mode, enterable shops, passenger transport, weather cycle, and GLB/GLTF bus mod manager.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
