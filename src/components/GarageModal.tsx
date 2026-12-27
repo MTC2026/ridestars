@@ -423,9 +423,39 @@ export const GarageModal: React.FC<GarageModalProps> = ({
             {/* Per-mod Geometry / Wheel / Driver / Door / Collider Config */}
             {activeEditMod && (
               <div className="space-y-3 border-t border-white/10 pt-4">
-                <div className="text-xs font-semibold text-amber-300">
-                  Configure: {activeEditMod.name}
+                <div className="flex items-center justify-between gap-2">
+                  <div className="text-xs font-semibold text-amber-300 truncate">
+                    Configure: {activeEditMod.name}
+                  </div>
+                  <button
+                    onClick={async () => {
+                      const fitted = await engine.autoFitBusMod(activeEditMod.id);
+                      if (fitted) {
+                        setMods(engine.getModConfigs());
+                        setModStatus(`Auto-fitted "${fitted.name}" to 10.6m bus length.`);
+                      }
+                    }}
+                    className="px-2.5 py-1 rounded-md bg-amber-500/20 hover:bg-amber-500/30 border border-amber-400/40 text-amber-200 text-[11px] font-medium shrink-0 cursor-pointer"
+                  >
+                    Auto-Fit Size
+                  </button>
                 </div>
+
+                <label className="flex items-center gap-2 bg-white/5 border border-white/10 rounded-lg px-3 py-2 text-xs text-slate-200 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={Boolean(activeEditMod.showChassisWheels)}
+                    onChange={(e) =>
+                      updateModField({
+                        ...activeEditMod,
+                        showChassisWheels: e.target.checked,
+                      })
+                    }
+                    className="accent-amber-500"
+                  />
+                  <span>Show default chassis wheels (only for body-only mods)</span>
+                </label>
+
                 <label className="block text-xs text-slate-300">
                   <div className="flex justify-between mb-1">
                     <span>Scale</span>
@@ -433,12 +463,16 @@ export const GarageModal: React.FC<GarageModalProps> = ({
                   </div>
                   <input
                     type="range"
-                    min="0.2"
-                    max="3.0"
+                    min="0.05"
+                    max="12.0"
                     step="0.05"
                     value={activeEditMod.scale}
                     onChange={(e) =>
-                      updateModField({ ...activeEditMod, scale: parseFloat(e.target.value) })
+                      updateModField({
+                        ...activeEditMod,
+                        scale: parseFloat(e.target.value),
+                        autoFitted: true,
+                      })
                     }
                     className="rs-range w-full"
                   />
@@ -455,7 +489,11 @@ export const GarageModal: React.FC<GarageModalProps> = ({
                     step="90"
                     value={activeEditMod.rotationYDeg}
                     onChange={(e) =>
-                      updateModField({ ...activeEditMod, rotationYDeg: parseInt(e.target.value, 10) })
+                      updateModField({
+                        ...activeEditMod,
+                        rotationYDeg: parseInt(e.target.value, 10),
+                        autoFitted: true,
+                      })
                     }
                     className="rs-range w-full"
                   />

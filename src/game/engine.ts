@@ -26,7 +26,12 @@ import {
 import { RidestarAudio } from './audio';
 import { createProceduralTextures, ProceduralTexturePack } from './textures';
 import { buildKeralaWorld, WorldRefs } from './worldBuilder';
-import { BusRig, createKeralaBusRig, parseModArrayBuffer } from './busModel';
+import {
+  BusRig,
+  computeAutoFitModConfig,
+  createKeralaBusRig,
+  parseModArrayBuffer,
+} from './busModel';
 import { TrafficSystem } from './trafficAI';
 import { createHumanFigure, PlayerCharacter } from './character';
 import { PassengerSystem } from './passengers';
@@ -1325,28 +1330,51 @@ export class RidestarEngine {
   public async importBusMod(
     config: BusModConfig,
     buffer: ArrayBuffer
-  ): Promise<{ ok: boolean; error?: string }> {
+  ): Promise<{ ok: boolean; error?: string; fittedConfig?: BusModConfig }> {
     try {
       const modGroup = await parseModArrayBuffer(buffer, config.fileFormat);
-      await saveModBinary(config.id, buffer);
-      const existingIdx = this.modConfigs.findIndex((m) => m.id === config.id);
-      if (existingIdx >= 0) this.modConfigs[existingIdx] = config;
-      else this.modConfigs.unshift(config);
+      const fittedConfig = computeAutoFitModConfig(config, modGroup);
+      await saveModBinary(fittedConfig.id, buffer);
+      const existingIdx = this.modConfigs.findIndex((m) => m.id === fittedConfig.id);
+      if (existingIdx >= 0) this.modConfigs[existingIdx] = fittedConfig;
+      else this.modConfigs.unshift(fittedConfig);
       persistModConfigs(this.modConfigs);
 
       // Immediately apply to bus & replace default body cleanly
-      this.activeModConfig = config;
-      this.bus.setModModel(modGroup, config);
-      this.saveData.customization.selectedBusId = config.id;
+      this.activeModConfig = fittedConfig;
+      this.bus.setModModel(modGroup, fittedConfig);
+      this.saveData.customization.selectedBusId = fittedConfig.id;
       persistSaveData(this.saveData);
-      this.pushToast('Bus Mod Loaded', `${config.name} is now active and driveable.`, 'reward');
+      this.pushToast('Bus Mod Auto-Fitted', `${fittedConfig.name} scaled to realistic bus size.`, 'reward');
       this.emitHud();
-      return { ok: true };
+      return { ok: true, fittedConfig };
     } catch (e) {
       return {
         ok: false,
         error: e instanceof Error ? e.message : 'Failed to parse 3D model file.',
       };
+    }
+  }
+
+  public async autoFitBusMod(modId: string): Promise<BusModConfig | null> {
+    const cfg = this.modConfigs.find((m) => m.id === modId);
+    if (!cfg) return null;
+    const buffer = await loadModBinary(modId);
+    if (!buffer) return null;
+    try {
+      const modGroup = await parseModArrayBuffer(buffer, cfg.fileFormat);
+      const fitted = computeAutoFitModConfig(cfg, modGroup);
+      const idx = this.modConfigs.findIndex((m) => m.id === modId);
+      if (idx >= 0) this.modConfigs[idx] = fitted;
+      persistModConfigs(this.modConfigs);
+      if (this.activeModConfig?.id === modId) {
+        this.activeModConfig = fitted;
+        this.bus.setModModel(modGroup, fitted);
+        this.emitHud();
+      }
+      return fitted;
+    } catch {
+      return null;
     }
   }
 
@@ -1388,9 +1416,16 @@ export class RidestarEngine {
     }
     try {
       const modGroup = await parseModArrayBuffer(buffer, cfg.fileFormat);
-      this.activeModConfig = cfg;
-      this.bus.setModModel(modGroup, cfg);
-      this.saveData.customization.selectedBusId = cfg.id;
+      // Upgrade previously saved raw-scale mods automatically!
+      const effectiveCfg = cfg.autoFitted ? cfg : computeAutoFitModConfig(cfg, modGroup);
+      if (!cfg.autoFitted) {
+        const idx = this.modConfigs.findIndex((m) => m.id === cfg.id);
+        if (idx >= 0) this.modConfigs[idx] = effectiveCfg;
+        persistModConfigs(this.modConfigs);
+      }
+      this.activeModConfig = effectiveCfg;
+      this.bus.setModModel(modGroup, effectiveCfg);
+      this.saveData.customization.selectedBusId = effectiveCfg.id;
       persistSaveData(this.saveData);
       this.emitHud();
     } catch {

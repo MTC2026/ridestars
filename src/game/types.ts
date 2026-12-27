@@ -79,6 +79,8 @@ export interface BusModConfig {
   chaseCameraOffset: Vec3Config;
   doorPosition: Vec3Config;
   colliderHalfSize: Vec3Config;
+  showChassisWheels?: boolean;
+  autoFitted?: boolean;
   createdAt: number;
   sizeBytes: number;
 }

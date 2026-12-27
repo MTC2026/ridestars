@@ -186,8 +186,8 @@ export const Hud: React.FC<HudProps> = ({
       {/* TOP BAR */}
       <div className="flex items-start justify-between gap-2">
         {/* Left: Money, Passengers & Unboxed Location Metadata */}
-        <div className="pointer-events-auto flex flex-col gap-1.5">
-          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 bg-[#0c1218]/88 border border-white/10 rounded-lg px-3 py-1.5 text-xs sm:text-sm">
+        <div className="pointer-events-auto flex flex-col gap-1.5 min-w-0">
+          <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 bg-[#0c1218]/88 border border-white/10 rounded-lg px-2.5 sm:px-3 py-1.5 text-xs sm:text-sm w-fit max-w-full">
             <span className="font-display font-bold text-amber-400 tabular-nums whitespace-nowrap">
               ₹{hud.money.toLocaleString('en-IN')}
             </span>
@@ -210,11 +210,13 @@ export const Hud: React.FC<HudProps> = ({
               </>
             )}
           </div>
-          <div className="flex items-center gap-2 text-[11px] sm:text-xs text-slate-200/90 bg-[#0c1218]/78 rounded-md px-2.5 py-1 w-fit">
-            <span>Next stop:</span>
-            <span className="font-semibold text-white">{hud.nearestStopName}</span>
-            <span className="text-white/30" aria-hidden="true">·</span>
-            <span className="tabular-nums text-amber-300">{hud.nearestStopDist}m</span>
+          <div className="flex items-center gap-1.5 text-[11px] sm:text-xs text-slate-200/90 bg-[#0c1218]/78 rounded-md px-2.5 py-1 w-fit max-w-[calc(100vw-20px)] whitespace-nowrap">
+            <span className="shrink-0 text-slate-400">Next:</span>
+            <span className="font-semibold text-white truncate max-w-[44vw] sm:max-w-[260px]">
+              {hud.nearestStopName}
+            </span>
+            <span className="text-white/30 shrink-0" aria-hidden="true">·</span>
+            <span className="tabular-nums text-amber-300 shrink-0">{hud.nearestStopDist}m</span>
           </div>
           {hud.trafficLightState && (
             <div className="bg-[#0c1218]/88 border border-white/15 rounded-md px-2.5 py-1 w-fit flex items-center gap-2 text-xs">
@@ -235,8 +237,8 @@ export const Hud: React.FC<HudProps> = ({
         </div>
 
         {/* Right: Quick action buttons + Minimap */}
-        <div className="flex flex-col items-end gap-2">
-          <div className="pointer-events-auto flex items-center gap-1.5">
+        <div className="flex flex-col items-end gap-2 shrink-0">
+          <div className="pointer-events-auto flex items-center gap-1 sm:gap-1.5">
             <button
               onClick={() => onOpenGarage('customize')}
               title="Garage"
@@ -344,60 +346,234 @@ export const Hud: React.FC<HudProps> = ({
       </div>
 
       {/* BOTTOM CONTROLS & INSTRUMENT CLUSTER */}
-      <div className="flex items-end justify-between gap-2 sm:gap-4">
-        {/* LEFT: Steering / Walk Movement Controls */}
-        <div className="pointer-events-auto flex items-end gap-2">
-          {hud.playerMode === 'driving' && controlMode === 'wheel' ? (
-            <div
-              ref={wheelRef}
-              onPointerDown={handleWheelDown}
-              onPointerMove={handleWheelMove}
-              onPointerUp={handleWheelUp}
-              onPointerCancel={handleWheelUp}
-              className="touch-control w-28 h-28 sm:w-32 sm:h-32 rounded-full border-[10px] border-slate-800 bg-[#0c1218]/65 flex items-center justify-center relative cursor-grab active:cursor-grabbing"
+      <div className="flex flex-col gap-2 w-full sm:flex-row sm:items-end sm:justify-between sm:gap-4">
+        {/* MOBILE ROW 1: Compact full-width instrument bar */}
+        <div className="sm:hidden pointer-events-auto flex flex-col gap-1.5 bg-[#0c1218]/90 border border-white/10 rounded-xl px-2.5 py-1.5 w-full">
+          <div className="flex items-center gap-1 overflow-x-auto max-w-full">
+            <button
+              onClick={() => engine?.toggleEngine()}
+              title="Start / Stop Engine (E)"
+              className={`touch-control flex items-center gap-1 px-2 py-1 rounded-md text-[11px] font-semibold whitespace-nowrap shrink-0 cursor-pointer border ${
+                hud.engineOn
+                  ? 'bg-emerald-600/25 border-emerald-400/50 text-emerald-300'
+                  : 'bg-red-950/60 border-red-400/40 text-red-300'
+              }`}
             >
-              <div className="w-full h-2.5 bg-slate-700" />
-              <div className="w-9 h-9 rounded-full bg-amber-500 border-2 border-slate-950 absolute flex items-center justify-center text-[9px] font-bold text-slate-950">
-                RS
+              <Power className="w-3 h-3" />
+              <span>{hud.engineOn ? 'On' : 'Start'}</span>
+            </button>
+            <button
+              onClick={() => engine?.cycleCamera()}
+              title="Switch Camera (C)"
+              className="touch-control flex items-center gap-1 px-2 py-1 rounded-md text-[11px] bg-white/5 hover:bg-white/12 border border-white/10 text-slate-200 whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <Camera className="w-3 h-3" />
+              <span className="capitalize">{hud.cameraMode}</span>
+            </button>
+            <button
+              onClick={() => engine?.toggleDoors()}
+              title="Open / Close Doors (O)"
+              className={`touch-control flex items-center gap-1 px-2 py-1 rounded-md text-[11px] border whitespace-nowrap shrink-0 cursor-pointer ${
+                hud.doorsOpen
+                  ? 'bg-amber-500/25 border-amber-400/50 text-amber-200'
+                  : 'bg-white/5 border-white/10 text-slate-200'
+              }`}
+            >
+              <DoorOpen className="w-3 h-3" />
+              <span>Doors</span>
+            </button>
+            <button
+              onClick={() => engine?.cycleHeadlights()}
+              title="Headlights (L)"
+              className={`touch-control flex items-center gap-1 px-2 py-1 rounded-md text-[11px] border whitespace-nowrap shrink-0 cursor-pointer ${
+                hud.headlights !== 'off'
+                  ? 'bg-amber-500/25 border-amber-400/40 text-amber-200'
+                  : 'bg-white/5 border-white/10 text-slate-300'
+              }`}
+            >
+              <Lightbulb className="w-3 h-3" />
+            </button>
+            <button
+              onClick={() => engine?.toggleEnterExitBus()}
+              title="Exit / Enter Bus (F)"
+              className="touch-control flex items-center gap-1 px-2 py-1 rounded-md text-[11px] bg-white/10 hover:bg-white/20 border border-white/15 text-white whitespace-nowrap shrink-0 cursor-pointer ml-auto"
+            >
+              <Footprints className="w-3 h-3" />
+              <span>{hud.playerMode === 'driving' ? 'Exit' : 'Enter'}</span>
+            </button>
+          </div>
+          {hud.playerMode === 'driving' && (
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-baseline gap-1 shrink-0">
+                <span className="font-display text-2xl font-bold text-white tabular-nums leading-none">
+                  {Math.round(hud.speedKmh)}
+                </span>
+                <span className="text-[10px] text-slate-400 uppercase">km/h</span>
               </div>
-              <div className="w-2.5 h-3 bg-red-500 absolute -top-2.5 rounded-sm" />
-            </div>
-          ) : hud.playerMode === 'driving' && controlMode === 'tilt' ? (
-            <div className="flex flex-col gap-1.5 bg-[#0c1218]/88 border border-white/10 rounded-lg p-2.5 text-xs">
-              <span className="text-slate-300">Tilt Steer</span>
-              <button
-                onClick={() => engine?.calibrateTilt()}
-                className="touch-control bg-amber-500/20 hover:bg-amber-500/30 border border-amber-400/40 text-amber-300 px-3 py-1.5 rounded-md font-medium cursor-pointer"
-              >
-                Calibrate
-              </button>
-            </div>
-          ) : (
-            <div className="flex items-center gap-1.5">
-              <button
-                onPointerDown={() => pressKey('steerLeft', true)}
-                onPointerUp={() => pressKey('steerLeft', false)}
-                onPointerLeave={() => pressKey('steerLeft', false)}
-                onPointerCancel={() => pressKey('steerLeft', false)}
-                className="touch-control w-14 h-14 sm:w-16 sm:h-16 rounded-xl bg-[#0c1218]/85 active:bg-amber-500 active:text-slate-950 border border-white/15 text-slate-100 font-display text-xl font-bold flex items-center justify-center cursor-pointer"
-              >
-                ◀
-              </button>
-              <button
-                onPointerDown={() => pressKey('steerRight', true)}
-                onPointerUp={() => pressKey('steerRight', false)}
-                onPointerLeave={() => pressKey('steerRight', false)}
-                onPointerCancel={() => pressKey('steerRight', false)}
-                className="touch-control w-14 h-14 sm:w-16 sm:h-16 rounded-xl bg-[#0c1218]/85 active:bg-amber-500 active:text-slate-950 border border-white/15 text-slate-100 font-display text-xl font-bold flex items-center justify-center cursor-pointer"
-              >
-                ▶
-              </button>
+              <div className="flex items-center gap-1 shrink-0">
+                <button
+                  onClick={() => engine?.shiftGear(-1)}
+                  className="touch-control w-7 h-6 bg-white/10 rounded text-xs font-bold flex items-center justify-center"
+                >
+                  −
+                </button>
+                <span className="font-mono font-bold text-amber-400 text-sm w-5 text-center">
+                  {hud.gear}
+                </span>
+                <button
+                  onClick={() => engine?.shiftGear(1)}
+                  className="touch-control w-7 h-6 bg-white/10 rounded text-xs font-bold flex items-center justify-center"
+                >
+                  +
+                </button>
+              </div>
+              <div className="flex items-center gap-2 text-[10px] text-slate-300 tabular-nums shrink-0">
+                <div className="flex items-center gap-1.5">
+                  <span className="text-slate-400">Fuel</span>
+                  <div className="h-1.5 w-10 bg-white/10 rounded-full overflow-hidden">
+                    <div
+                      className={`h-full ${hud.fuel < 20 ? 'bg-red-500' : 'bg-amber-400'}`}
+                      style={{ width: `${Math.round(hud.fuel)}%` }}
+                    />
+                  </div>
+                </div>
+              </div>
             </div>
           )}
         </div>
 
-        {/* CENTER: Compact Instrument Dock */}
-        <div className="pointer-events-auto flex flex-col items-center gap-1.5 bg-[#0c1218]/90 border border-white/10 rounded-xl px-2.5 sm:px-3.5 py-2 max-w-[min(560px,62vw)]">
+        {/* LEFT + RIGHT on mobile row 2; flanked around CENTER dock on sm+ */}
+        <div className="flex items-end justify-between gap-2 w-full sm:contents">
+          {/* LEFT: Steering / Walk Movement Controls */}
+          <div className="pointer-events-auto flex items-end gap-2 shrink-0 sm:order-1">
+            {hud.playerMode === 'driving' && controlMode === 'wheel' ? (
+              <div
+                ref={wheelRef}
+                onPointerDown={handleWheelDown}
+                onPointerMove={handleWheelMove}
+                onPointerUp={handleWheelUp}
+                onPointerCancel={handleWheelUp}
+                className="touch-control w-24 h-24 sm:w-32 sm:h-32 rounded-full border-[8px] sm:border-[10px] border-slate-800 bg-[#0c1218]/65 flex items-center justify-center relative cursor-grab active:cursor-grabbing"
+              >
+                <div className="w-full h-2.5 bg-slate-700" />
+                <div className="w-8 h-8 sm:w-9 sm:h-9 rounded-full bg-amber-500 border-2 border-slate-950 absolute flex items-center justify-center text-[9px] font-bold text-slate-950">
+                  RS
+                </div>
+                <div className="w-2.5 h-3 bg-red-500 absolute -top-2.5 rounded-sm" />
+              </div>
+            ) : hud.playerMode === 'driving' && controlMode === 'tilt' ? (
+              <div className="flex flex-col gap-1.5 bg-[#0c1218]/88 border border-white/10 rounded-lg p-2.5 text-xs">
+                <span className="text-slate-300">Tilt Steer</span>
+                <button
+                  onClick={() => engine?.calibrateTilt()}
+                  className="touch-control bg-amber-500/20 hover:bg-amber-500/30 border border-amber-400/40 text-amber-300 px-3 py-1.5 rounded-md font-medium cursor-pointer"
+                >
+                  Calibrate
+                </button>
+              </div>
+            ) : (
+              <div className="flex items-center gap-1.5">
+                <button
+                  onPointerDown={() => pressKey('steerLeft', true)}
+                  onPointerUp={() => pressKey('steerLeft', false)}
+                  onPointerLeave={() => pressKey('steerLeft', false)}
+                  onPointerCancel={() => pressKey('steerLeft', false)}
+                  className="touch-control w-12 h-12 sm:w-16 sm:h-16 rounded-xl bg-[#0c1218]/85 active:bg-amber-500 active:text-slate-950 border border-white/15 text-slate-100 font-display text-lg sm:text-xl font-bold flex items-center justify-center cursor-pointer"
+                >
+                  ◀
+                </button>
+                <button
+                  onPointerDown={() => pressKey('steerRight', true)}
+                  onPointerUp={() => pressKey('steerRight', false)}
+                  onPointerLeave={() => pressKey('steerRight', false)}
+                  onPointerCancel={() => pressKey('steerRight', false)}
+                  className="touch-control w-12 h-12 sm:w-16 sm:h-16 rounded-xl bg-[#0c1218]/85 active:bg-amber-500 active:text-slate-950 border border-white/15 text-slate-100 font-display text-lg sm:text-xl font-bold flex items-center justify-center cursor-pointer"
+                >
+                  ▶
+                </button>
+              </div>
+            )}
+          </div>
+
+          {/* RIGHT: Pedals (Brake / Gas / Handbrake / Horn) OR Walk/Run */}
+          <div className="pointer-events-auto flex items-end gap-1.5 shrink-0 sm:order-3">
+            {hud.playerMode === 'driving' ? (
+              <>
+                <div className="flex flex-col gap-1">
+                  <button
+                    onPointerDown={() => pressKey('horn', true)}
+                    onPointerUp={() => pressKey('horn', false)}
+                    onPointerLeave={() => pressKey('horn', false)}
+                    onPointerCancel={() => pressKey('horn', false)}
+                    title="Air Horn (H)"
+                    className="touch-control w-10 h-9 sm:w-11 sm:h-10 rounded-lg bg-[#0c1218]/85 active:bg-amber-500 active:text-slate-950 border border-white/15 text-slate-200 flex items-center justify-center cursor-pointer"
+                  >
+                    <Volume2 className="w-4 h-4" />
+                  </button>
+                  <button
+                    onClick={() => engine?.toggleHandbrake()}
+                    title="Handbrake (P)"
+                    className={`touch-control w-10 h-9 sm:w-11 sm:h-10 rounded-lg border flex items-center justify-center cursor-pointer ${
+                      hud.handbrake
+                        ? 'bg-red-600/80 border-red-300 text-white'
+                        : 'bg-[#0c1218]/85 border-white/15 text-slate-300'
+                    }`}
+                  >
+                    <Hand className="w-4 h-4" />
+                  </button>
+                </div>
+                <button
+                  onPointerDown={() => pressKey('brake', true)}
+                  onPointerUp={() => pressKey('brake', false)}
+                  onPointerLeave={() => pressKey('brake', false)}
+                  onPointerCancel={() => pressKey('brake', false)}
+                  className="touch-control w-13 h-15 sm:w-16 sm:h-20 rounded-xl bg-red-950/88 active:bg-red-500 border border-red-400/40 text-red-100 font-display text-xs font-bold flex flex-col items-center justify-end pb-2 sm:pb-2.5 cursor-pointer"
+                >
+                  Brake
+                </button>
+                <button
+                  onPointerDown={() => pressKey('throttle', true)}
+                  onPointerUp={() => pressKey('throttle', false)}
+                  onPointerLeave={() => pressKey('throttle', false)}
+                  onPointerCancel={() => pressKey('throttle', false)}
+                  className="touch-control w-13 h-18 sm:w-16 sm:h-24 rounded-xl bg-emerald-950/88 active:bg-emerald-500 border border-emerald-400/45 text-emerald-100 font-display text-xs font-bold flex flex-col items-center justify-end pb-2 sm:pb-2.5 cursor-pointer"
+                >
+                  Gas
+                </button>
+              </>
+            ) : (
+              <div className="flex items-end gap-1.5">
+                <button
+                  onPointerDown={() => pressKey('run', true)}
+                  onPointerUp={() => pressKey('run', false)}
+                  onPointerLeave={() => pressKey('run', false)}
+                  className="touch-control px-3 h-12 sm:h-14 rounded-xl bg-amber-950/88 active:bg-amber-500 active:text-slate-950 border border-amber-400/40 text-amber-200 font-semibold text-xs cursor-pointer"
+                >
+                  Run
+                </button>
+                <button
+                  onPointerDown={() => pressKey('brake', true)}
+                  onPointerUp={() => pressKey('brake', false)}
+                  onPointerLeave={() => pressKey('brake', false)}
+                  className="touch-control w-12 h-12 sm:w-14 sm:h-14 rounded-xl bg-[#0c1218]/85 border border-white/15 text-slate-100 text-lg font-bold cursor-pointer"
+                >
+                  ▼
+                </button>
+                <button
+                  onPointerDown={() => pressKey('throttle', true)}
+                  onPointerUp={() => pressKey('throttle', false)}
+                  onPointerLeave={() => pressKey('throttle', false)}
+                  className="touch-control w-12 h-14 sm:w-14 sm:h-16 rounded-xl bg-emerald-950/88 border border-emerald-400/40 text-emerald-100 text-lg font-bold cursor-pointer"
+                >
+                  ▲
+                </button>
+              </div>
+            )}
+          </div>
+        </div>
+
+        {/* DESKTOP CENTER: Compact Instrument Dock (sm+) */}
+        <div className="hidden sm:flex pointer-events-auto flex-col items-center gap-1.5 bg-[#0c1218]/90 border border-white/10 rounded-xl px-3.5 py-2 max-w-[min(560px,58vw)] sm:order-2">
           {/* Action Toggle Strip */}
           <div className="flex items-center gap-1 overflow-x-auto max-w-full">
             <button
@@ -447,7 +623,7 @@ export const Hud: React.FC<HudProps> = ({
             <button
               onClick={() => engine?.toggleWipers()}
               title="Wipers (V)"
-              className={`touch-control hidden sm:flex items-center gap-1 px-2 py-1 rounded-md text-[11px] border whitespace-nowrap shrink-0 cursor-pointer ${
+              className={`touch-control flex items-center gap-1 px-2 py-1 rounded-md text-[11px] border whitespace-nowrap shrink-0 cursor-pointer ${
                 hud.wipersOn
                   ? 'bg-sky-500/25 border-sky-400/40 text-sky-200'
                   : 'bg-white/5 border-white/10 text-slate-300'
@@ -469,7 +645,7 @@ export const Hud: React.FC<HudProps> = ({
           {hud.playerMode === 'driving' && (
             <div className="flex items-center gap-3 w-full justify-between">
               <div className="flex items-baseline gap-1 shrink-0">
-                <span className="font-display text-2xl sm:text-3xl font-bold text-white tabular-nums leading-none">
+                <span className="font-display text-3xl font-bold text-white tabular-nums leading-none">
                   {Math.round(hud.speedKmh)}
                 </span>
                 <span className="text-[10px] text-slate-400 uppercase">km/h</span>
@@ -510,7 +686,7 @@ export const Hud: React.FC<HudProps> = ({
               </div>
 
               {/* Fuel & Temp */}
-              <div className="hidden sm:flex items-center gap-2.5 text-[10px] text-slate-300 tabular-nums shrink-0">
+              <div className="flex items-center gap-2.5 text-[10px] text-slate-300 tabular-nums shrink-0">
                 <div className="flex flex-col gap-0.5 w-14">
                   <div className="flex justify-between">
                     <span>Fuel</span>
@@ -549,82 +725,6 @@ export const Hud: React.FC<HudProps> = ({
                   ►
                 </button>
               </div>
-            </div>
-          )}
-        </div>
-
-        {/* RIGHT: Pedals (Brake / Gas / Handbrake / Horn) OR Walk/Run */}
-        <div className="pointer-events-auto flex items-end gap-1.5">
-          {hud.playerMode === 'driving' ? (
-            <>
-              <div className="flex flex-col gap-1.5">
-                <button
-                  onPointerDown={() => pressKey('horn', true)}
-                  onPointerUp={() => pressKey('horn', false)}
-                  onPointerLeave={() => pressKey('horn', false)}
-                  onPointerCancel={() => pressKey('horn', false)}
-                  title="Air Horn (H)"
-                  className="touch-control w-11 h-10 rounded-lg bg-[#0c1218]/85 active:bg-amber-500 active:text-slate-950 border border-white/15 text-slate-200 flex items-center justify-center cursor-pointer"
-                >
-                  <Volume2 className="w-4 h-4" />
-                </button>
-                <button
-                  onClick={() => engine?.toggleHandbrake()}
-                  title="Handbrake (P)"
-                  className={`touch-control w-11 h-10 rounded-lg border flex items-center justify-center cursor-pointer ${
-                    hud.handbrake
-                      ? 'bg-red-600/80 border-red-300 text-white'
-                      : 'bg-[#0c1218]/85 border-white/15 text-slate-300'
-                  }`}
-                >
-                  <Hand className="w-4 h-4" />
-                </button>
-              </div>
-              <button
-                onPointerDown={() => pressKey('brake', true)}
-                onPointerUp={() => pressKey('brake', false)}
-                onPointerLeave={() => pressKey('brake', false)}
-                onPointerCancel={() => pressKey('brake', false)}
-                className="touch-control w-14 h-16 sm:w-16 sm:h-20 rounded-xl bg-red-950/88 active:bg-red-500 border border-red-400/40 text-red-100 font-display text-xs font-bold flex flex-col items-center justify-end pb-2.5 cursor-pointer"
-              >
-                Brake
-              </button>
-              <button
-                onPointerDown={() => pressKey('throttle', true)}
-                onPointerUp={() => pressKey('throttle', false)}
-                onPointerLeave={() => pressKey('throttle', false)}
-                onPointerCancel={() => pressKey('throttle', false)}
-                className="touch-control w-14 h-20 sm:w-16 sm:h-24 rounded-xl bg-emerald-950/88 active:bg-emerald-500 border border-emerald-400/45 text-emerald-100 font-display text-xs font-bold flex flex-col items-center justify-end pb-2.5 cursor-pointer"
-              >
-                Gas
-              </button>
-            </>
-          ) : (
-            <div className="flex items-end gap-1.5">
-              <button
-                onPointerDown={() => pressKey('run', true)}
-                onPointerUp={() => pressKey('run', false)}
-                onPointerLeave={() => pressKey('run', false)}
-                className="touch-control px-3 h-14 rounded-xl bg-amber-950/88 active:bg-amber-500 active:text-slate-950 border border-amber-400/40 text-amber-200 font-semibold text-xs cursor-pointer"
-              >
-                Run
-              </button>
-              <button
-                onPointerDown={() => pressKey('brake', true)}
-                onPointerUp={() => pressKey('brake', false)}
-                onPointerLeave={() => pressKey('brake', false)}
-                className="touch-control w-14 h-14 rounded-xl bg-[#0c1218]/85 border border-white/15 text-slate-100 text-lg font-bold cursor-pointer"
-              >
-                ▼
-              </button>
-              <button
-                onPointerDown={() => pressKey('throttle', true)}
-                onPointerUp={() => pressKey('throttle', false)}
-                onPointerLeave={() => pressKey('throttle', false)}
-                className="touch-control w-14 h-16 rounded-xl bg-emerald-950/88 border border-emerald-400/40 text-emerald-100 text-lg font-bold cursor-pointer"
-              >
-                ▲
-              </button>
             </div>
           )}
         </div>

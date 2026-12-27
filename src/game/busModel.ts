@@ -763,6 +763,7 @@ export function createKeralaBusRig(
   let activeCustomWheelCoords = wheelCoords;
   let activeWheelRadius = wheelRadius;
   let isModActive = false;
+  let headlightMode: 'off' | 'low' | 'high' = 'low';
 
   const applyLivery = (custom: BusCustomization) => {
     paintMat.color.set(custom.primaryColor);
@@ -873,42 +874,92 @@ export function createKeralaBusRig(
       defaultBody.visible = false;
       modBodyContainer.visible = true;
 
-      modGroup.scale.setScalar(config.scale);
-      modGroup.rotation.y = THREE.MathUtils.degToRad(config.rotationYDeg);
-      modGroup.position.set(
-        config.positionOffset.x,
-        config.positionOffset.y,
-        config.positionOffset.z
+      // Reset transform before measuring true model bounds
+      modGroup.scale.setScalar(1);
+      modGroup.position.set(0, 0, 0);
+      modGroup.rotation.set(0, 0, 0);
+      modGroup.updateMatrixWorld(true);
+
+      const rawBox = new THREE.Box3().setFromObject(modGroup);
+      const rawSize = new THREE.Vector3();
+      const rawCenter = new THREE.Vector3();
+      rawBox.getSize(rawSize);
+      rawBox.getCenter(rawCenter);
+
+      // Compute auto-fit multiplier when model wasn't previously fitted
+      const horizontalMax = Math.max(rawSize.x, rawSize.z, 0.001);
+      const autoScale = 10.6 / horizontalMax;
+      const shouldAutoFit = !config.autoFitted;
+      const baseScale = shouldAutoFit ? autoScale : config.scale;
+      const autoRotY = shouldAutoFit && rawSize.x > rawSize.z * 1.15 ? 90 : config.rotationYDeg;
+
+      // Wrap inside a centered pivot so rotation & user vertical offset always stay grounded flush at y = 0
+      const centeredInner = new THREE.Group();
+      centeredInner.add(modGroup);
+      // Shift inner model so its bottom-center sits cleanly at (0, 0, 0)
+      modGroup.position.set(-rawCenter.x, -rawBox.min.y, -rawCenter.z);
+
+      centeredInner.scale.setScalar(baseScale);
+      centeredInner.rotation.y = THREE.MathUtils.degToRad(autoRotY);
+      centeredInner.position.set(
+        shouldAutoFit ? 0 : config.positionOffset.x,
+        shouldAutoFit ? 0 : config.positionOffset.y,
+        shouldAutoFit ? 0 : config.positionOffset.z
       );
-      modGroup.traverse((obj) => {
+      centeredInner.traverse((obj) => {
         if ((obj as THREE.Mesh).isMesh) {
           obj.castShadow = true;
           obj.receiveShadow = true;
         }
       });
-      modBodyContainer.add(modGroup);
+      modBodyContainer.add(centeredInner);
 
-      // Configure custom wheels, driver camera, door & collision bounds
-      activeWheelRadius = Math.max(0.25, config.wheelPositions.wheelRadius || 0.5);
-      activeCustomWheelCoords = [
-        { ...config.wheelPositions.frontLeft, steer: true },
-        { ...config.wheelPositions.frontRight, steer: true },
-        { ...config.wheelPositions.rearLeft, steer: false },
-        { ...config.wheelPositions.rearRight, steer: false },
-      ];
-      rebuildWheels(activeWheelStyle, activeCustomWheelCoords, activeWheelRadius);
+      // Re-measure fitted bus bounds for accurate colliders & camera framing
+      modBodyContainer.updateMatrixWorld(true);
+      const fitBox = new THREE.Box3().setFromObject(centeredInner);
+      const fitSize = new THREE.Vector3();
+      fitBox.getSize(fitSize);
 
-      doorWorldOffset.set(config.doorPosition.x, config.doorPosition.y, config.doorPosition.z);
-      driverEyeOffset.set(config.driverPosition.x, config.driverPosition.y, config.driverPosition.z);
-      chaseOffset.set(
-        config.chaseCameraOffset.x,
-        config.chaseCameraOffset.y,
-        config.chaseCameraOffset.z
+      // Only show default spinning chassis wheels if user explicitly enables them (most GLB buses already include wheels!)
+      const showWheels = Boolean(config.showChassisWheels);
+      if (showWheels) {
+        activeWheelRadius = Math.max(0.25, config.wheelPositions.wheelRadius || 0.5);
+        activeCustomWheelCoords = [
+          { ...config.wheelPositions.frontLeft, steer: true },
+          { ...config.wheelPositions.frontRight, steer: true },
+          { ...config.wheelPositions.rearLeft, steer: false },
+          { ...config.wheelPositions.rearRight, steer: false },
+        ];
+        rebuildWheels(activeWheelStyle, activeCustomWheelCoords, activeWheelRadius);
+      } else {
+        frontWheelPivots.forEach((p) => root.remove(p));
+        wheels.forEach((w) => {
+          if (w.parent === root) root.remove(w);
+        });
+        wheels.length = 0;
+        frontWheelPivots.length = 0;
+      }
+
+      const halfW = THREE.MathUtils.clamp(fitSize.x * 0.5, 0.9, 2.2);
+      const halfL = THREE.MathUtils.clamp(fitSize.z * 0.5, 2.5, 7.5);
+      const height = THREE.MathUtils.clamp(fitSize.y, 2.2, 4.6);
+
+      doorWorldOffset.set(
+        shouldAutoFit ? -(halfW + 0.9) : config.doorPosition.x,
+        0,
+        shouldAutoFit ? -halfL * 0.55 : config.doorPosition.z
       );
-      rig.colliderHalfX = Math.max(0.9, config.colliderHalfSize.x);
-      rig.colliderHalfZ = Math.max(2.0, config.colliderHalfSize.z);
+      driverEyeOffset.set(
+        shouldAutoFit ? halfW * 0.42 : config.driverPosition.x,
+        shouldAutoFit ? height * 0.68 : config.driverPosition.y,
+        shouldAutoFit ? -halfL * 0.65 : config.driverPosition.z
+      );
+      chaseOffset.set(0, Math.max(4.4, height * 1.45), Math.max(12.8, halfL * 2.55));
+      rig.colliderHalfX = shouldAutoFit ? halfW : Math.max(0.9, config.colliderHalfSize.x);
+      rig.colliderHalfZ = shouldAutoFit ? halfL : Math.max(2.0, config.colliderHalfSize.z);
     },
     setHeadlights: (mode) => {
+      headlightMode = mode;
       if (mode === 'off') {
         headlightLeftMat.emissiveIntensity = 0.08;
         headlightRightMat.emissiveIntensity = 0.08;
@@ -916,23 +967,21 @@ export function createKeralaBusRig(
         headlightSpotRight.intensity = 0;
         headlightBeamGroup.visible = false;
       } else if (mode === 'low') {
-        headlightLeftMat.emissiveIntensity = 2.0;
-        headlightRightMat.emissiveIntensity = 2.0;
+        headlightLeftMat.emissiveIntensity = 1.6;
+        headlightRightMat.emissiveIntensity = 1.6;
         headlightSpotLeft.intensity = isSoftwareGl ? 10 : 32;
         headlightSpotRight.intensity = isSoftwareGl ? 10 : 32;
         headlightSpotLeft.distance = 44;
         headlightSpotRight.distance = 44;
-        headlightBeamGroup.visible = true;
-        beamMat.opacity = 0.08;
+        beamMat.opacity = 0.07;
       } else {
-        headlightLeftMat.emissiveIntensity = 3.2;
-        headlightRightMat.emissiveIntensity = 3.2;
+        headlightLeftMat.emissiveIntensity = 2.6;
+        headlightRightMat.emissiveIntensity = 2.6;
         headlightSpotLeft.intensity = isSoftwareGl ? 18 : 65;
         headlightSpotRight.intensity = isSoftwareGl ? 18 : 65;
         headlightSpotLeft.distance = 72;
         headlightSpotRight.distance = 72;
-        headlightBeamGroup.visible = true;
-        beamMat.opacity = 0.14;
+        beamMat.opacity = 0.12;
       }
     },
     updateVisuals: (p) => {
@@ -977,6 +1026,8 @@ export function createKeralaBusRig(
 
       cabinLightMat.emissiveIntensity = p.interiorLit ? 1.4 : 0.1;
       interiorLight.intensity = p.interiorLit && !isSoftwareGl ? 3.5 : p.interiorLit ? 1.4 : 0;
+      // Show volumetric headlight cone beams only when dark/rainy (never distracting floating cones in bright sun!)
+      headlightBeamGroup.visible = !isModActive && headlightMode !== 'off' && p.interiorLit;
     },
     dispose: () => {
       sideLiveryTex.dispose();
@@ -1033,4 +1084,57 @@ export function parseModArrayBuffer(
       reject(e);
     }
   });
+}
+
+/**
+ * Measures an imported 3D bus model and computes realistic Kerala bus scale,
+ * heading orientation, grounding offset, and collider half-extents.
+ */
+export function computeAutoFitModConfig(
+  baseConfig: BusModConfig,
+  modelGroup: THREE.Group
+): BusModConfig {
+  const cloneMeasure = new THREE.Box3().setFromObject(modelGroup);
+  const size = new THREE.Vector3();
+  cloneMeasure.getSize(size);
+
+  const longestHoriz = Math.max(size.x, size.z, 0.001);
+  const scale = Number((10.6 / longestHoriz).toFixed(3));
+  const rotate90 = size.x > size.z * 1.15;
+  const rotY = rotate90 ? 90 : 0;
+
+  const fittedW = (rotate90 ? size.z : size.x) * scale;
+  const fittedL = (rotate90 ? size.x : size.z) * scale;
+  const fittedH = size.y * scale;
+  const halfW = Number(THREE.MathUtils.clamp(fittedW * 0.5, 0.9, 2.2).toFixed(2));
+  const halfL = Number(THREE.MathUtils.clamp(fittedL * 0.5, 2.5, 7.5).toFixed(2));
+
+  return {
+    ...baseConfig,
+    scale,
+    rotationYDeg: rotY,
+    positionOffset: { x: 0, y: 0, z: 0 },
+    colliderHalfSize: {
+      x: halfW,
+      y: Number(Math.max(1.1, fittedH * 0.5).toFixed(2)),
+      z: halfL,
+    },
+    driverPosition: {
+      x: Number((halfW * 0.45).toFixed(2)),
+      y: Number(Math.max(1.6, fittedH * 0.68).toFixed(2)),
+      z: Number((-halfL * 0.65).toFixed(2)),
+    },
+    doorPosition: {
+      x: Number((-(halfW + 0.9)).toFixed(2)),
+      y: 0,
+      z: Number((-halfL * 0.55).toFixed(2)),
+    },
+    chaseCameraOffset: {
+      x: 0,
+      y: Number(Math.max(4.4, fittedH * 1.45).toFixed(2)),
+      z: Number(Math.max(12.8, halfL * 2.55).toFixed(2)),
+    },
+    showChassisWheels: false,
+    autoFitted: true,
+  };
 }

@@ -326,10 +326,10 @@ export class TrafficSystem {
         const type = this.typePool[(idx * 3 + i) % this.typePool.length];
         const built = buildTrafficMesh(type);
         const startProg = lane.minCoord + ((i + 0.3) / count) * span;
-        // Skip spawning directly on player starting point (-3.6, 58)
+        // Skip spawning near player starting point (-3.8, 56) or behind chase camera
         const sx = lane.axis === 'ns' ? lane.laneCoord : startProg;
         const sz = lane.axis === 'ns' ? startProg : lane.laneCoord;
-        if (Math.hypot(sx - (-3.6), sz - 58) < 18) continue;
+        if (Math.hypot(sx - (-3.8), sz - 56) < 36) continue;
 
         const maxSpd =
           type === 'motorcycle' || type === 'car' || type === 'ambulance'
