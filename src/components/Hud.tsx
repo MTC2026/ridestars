@@ -33,7 +33,7 @@ interface HudProps {
   onOpenShop: () => void;
 }
 
-const GEARS = ['R', 'N', '1', '2', '3', '4', '5'];
+const AUTO_MODES = ['R', 'N', 'D'] as const;
 
 export const Hud: React.FC<HudProps> = ({
   hud,
@@ -410,22 +410,25 @@ export const Hud: React.FC<HudProps> = ({
                 </span>
                 <span className="text-[10px] text-slate-400 uppercase">km/h</span>
               </div>
-              <div className="flex items-center gap-1 shrink-0">
-                <button
-                  onClick={() => engine?.shiftGear(-1)}
-                  className="touch-control w-7 h-6 bg-white/10 rounded text-xs font-bold flex items-center justify-center"
-                >
-                  −
-                </button>
-                <span className="font-mono font-bold text-amber-400 text-sm w-5 text-center">
-                  {hud.gear}
-                </span>
-                <button
-                  onClick={() => engine?.shiftGear(1)}
-                  className="touch-control w-7 h-6 bg-white/10 rounded text-xs font-bold flex items-center justify-center"
-                >
-                  +
-                </button>
+              <div className="flex items-center gap-0.5 bg-white/5 rounded-md p-0.5 shrink-0">
+                {AUTO_MODES.map((m) => {
+                  const active =
+                    m === 'D' ? hud.gear !== 'R' && hud.gear !== 'N' : hud.gear === m;
+                  const label = m === 'D' && active ? `D${hud.gear}` : m;
+                  return (
+                    <button
+                      key={m}
+                      onClick={() => engine?.setGear(m)}
+                      className={`touch-control min-w-7 h-6 px-1.5 text-[11px] font-mono font-bold rounded cursor-pointer transition-colors ${
+                        active
+                          ? 'bg-amber-500 text-slate-950'
+                          : 'text-slate-400 hover:text-white'
+                      }`}
+                    >
+                      {label}
+                    </button>
+                  );
+                })}
               </div>
               <div className="flex items-center gap-2 text-[10px] text-slate-300 tabular-nums shrink-0">
                 <div className="flex items-center gap-1.5">
@@ -651,38 +654,27 @@ export const Hud: React.FC<HudProps> = ({
                 <span className="text-[10px] text-slate-400 uppercase">km/h</span>
               </div>
 
-              {/* Interactive Gear Selector */}
-              <div className="hidden md:flex items-center gap-0.5 bg-white/5 rounded-md p-0.5">
-                {GEARS.map((g) => (
-                  <button
-                    key={g}
-                    onClick={() => engine?.setGear(g)}
-                    className={`touch-control w-6 h-6 text-[11px] font-mono font-bold rounded cursor-pointer transition-colors ${
-                      hud.gear === g
-                        ? 'bg-amber-500 text-slate-950'
-                        : 'text-slate-400 hover:text-white'
-                    }`}
-                  >
-                    {g}
-                  </button>
-                ))}
-              </div>
-              <div className="flex md:hidden items-center gap-1">
-                <button
-                  onClick={() => engine?.shiftGear(-1)}
-                  className="touch-control px-1.5 py-0.5 bg-white/10 rounded text-xs font-bold"
-                >
-                  −
-                </button>
-                <span className="font-mono font-bold text-amber-400 text-sm w-4 text-center">
-                  {hud.gear}
-                </span>
-                <button
-                  onClick={() => engine?.shiftGear(1)}
-                  className="touch-control px-1.5 py-0.5 bg-white/10 rounded text-xs font-bold"
-                >
-                  +
-                </button>
+              {/* Automatic Transmission Selector (R / N / D1-D5) */}
+              <div className="flex items-center gap-0.5 bg-white/5 rounded-md p-0.5">
+                {AUTO_MODES.map((m) => {
+                  const active =
+                    m === 'D' ? hud.gear !== 'R' && hud.gear !== 'N' : hud.gear === m;
+                  const label = m === 'D' && active ? `D${hud.gear}` : m;
+                  return (
+                    <button
+                      key={m}
+                      onClick={() => engine?.setGear(m)}
+                      title={m === 'D' ? 'Automatic Drive (1–5)' : m === 'R' ? 'Reverse' : 'Neutral'}
+                      className={`touch-control min-w-8 h-6 px-2 text-[11px] font-mono font-bold rounded cursor-pointer transition-colors ${
+                        active
+                          ? 'bg-amber-500 text-slate-950'
+                          : 'text-slate-400 hover:text-white'
+                      }`}
+                    >
+                      {label}
+                    </button>
+                  );
+                })}
               </div>
 
               {/* Fuel & Temp */}

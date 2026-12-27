@@ -123,6 +123,7 @@ export class RidestarEngine {
   private playerMode: 'driving' | 'walking' = 'driving';
   private engineOn = false;
   private gear = '1';
+  private gearCooldownSec = 0;
   private handbrake = false;
   private doorsOpen = false;
   private doorProgress = 0;
@@ -775,6 +776,27 @@ export class RidestarEngine {
     const prevSpeed = this.busSpeedMs;
     this.busSpeedMs = THREE.MathUtils.clamp(this.busSpeedMs + accel * dt, -6.5, 27);
 
+    // Automatic transmission: smoothly shift forward gears 1..5 in Drive mode
+    this.gearCooldownSec = Math.max(0, this.gearCooldownSec - dt);
+    if (canDrive && this.gear !== 'R' && this.gear !== 'N' && this.gearCooldownSec <= 0) {
+      const fwdKmh = Math.max(0, this.busSpeedMs * 3.6);
+      let nextGear = this.gear;
+      if (this.gear === '1' && fwdKmh > 16) nextGear = '2';
+      else if (this.gear === '2' && fwdKmh > 31) nextGear = '3';
+      else if (this.gear === '2' && fwdKmh < 11) nextGear = '1';
+      else if (this.gear === '3' && fwdKmh > 48) nextGear = '4';
+      else if (this.gear === '3' && fwdKmh < 25) nextGear = '2';
+      else if (this.gear === '4' && fwdKmh > 67) nextGear = '5';
+      else if (this.gear === '4' && fwdKmh < 41) nextGear = '3';
+      else if (this.gear === '5' && fwdKmh < 59) nextGear = '4';
+
+      if (nextGear !== this.gear) {
+        this.gear = nextGear;
+        this.gearCooldownSec = 0.55;
+        this.audio.playGearShift();
+      }
+    }
+
     // RPM & Engine Temp simulation
     if (this.engineOn) {
       const absKmh = Math.abs(this.busSpeedMs * 3.6);
@@ -1126,18 +1148,21 @@ export class RidestarEngine {
   }
 
   public shiftGear(delta: 1 | -1): void {
-    const idx = GEAR_ORDER.indexOf(this.gear);
-    const nextIdx = THREE.MathUtils.clamp(idx + delta, 0, GEAR_ORDER.length - 1);
+    // Cycle cleanly between R <-> N <-> D (auto forward gears 1..5)
+    const currentMode = this.gear === 'R' ? 'R' : this.gear === 'N' ? 'N' : 'D';
+    const modes: Array<'R' | 'N' | 'D'> = ['R', 'N', 'D'];
+    const idx = modes.indexOf(currentMode);
+    const nextIdx = THREE.MathUtils.clamp(idx + delta, 0, modes.length - 1);
     if (nextIdx !== idx) {
-      this.gear = GEAR_ORDER[nextIdx];
-      this.audio.playGearShift();
-      this.emitHud();
+      this.setGear(modes[nextIdx]);
     }
   }
 
   public setGear(g: string): void {
-    if (GEAR_ORDER.includes(g)) {
-      this.gear = g;
+    const next = g === 'D' ? '1' : g;
+    if (GEAR_ORDER.includes(next)) {
+      this.gear = next;
+      this.gearCooldownSec = 0.25;
       this.audio.playGearShift();
       this.emitHud();
     }

@@ -209,7 +209,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             <span><b className="text-white">F</b> — Exit / Enter Bus</span>
             <span><b className="text-white">O</b> — Open / Close Doors</span>
             <span><b className="text-white">H</b> — Kerala Air Horn</span>
-            <span><b className="text-white">[ / ]</b> — Shift Gear</span>
+            <span><b className="text-white">[ / ]</b> — Drive Mode (R / N / D)</span>
             <span><b className="text-white">L</b> — Headlights</span>
             <span><b className="text-white">P</b> — Handbrake</span>
           </div>
