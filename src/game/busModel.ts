@@ -880,7 +880,7 @@ export function createKeralaBusRig(
       modGroup.rotation.set(0, 0, 0);
       modGroup.updateMatrixWorld(true);
 
-      const rawBox = new THREE.Box3().setFromObject(modGroup);
+      const rawBox = computeTightMeshBox(modGroup);
       const rawSize = new THREE.Vector3();
       const rawCenter = new THREE.Vector3();
       rawBox.getSize(rawSize);
@@ -891,7 +891,8 @@ export function createKeralaBusRig(
       const autoScale = 10.6 / horizontalMax;
       const shouldAutoFit = !config.autoFitted;
       const baseScale = shouldAutoFit ? autoScale : config.scale;
-      const autoRotY = shouldAutoFit && rawSize.x > rawSize.z * 1.15 ? 90 : config.rotationYDeg;
+      // Default to 0 deg so buses stay aligned along the road; users can rotate in 90-deg steps in Garage.
+      const autoRotY = shouldAutoFit ? 0 : config.rotationYDeg;
 
       // Wrap inside a centered pivot so rotation & user vertical offset always stay grounded flush at y = 0
       const centeredInner = new THREE.Group();
@@ -1087,6 +1088,38 @@ export function parseModArrayBuffer(
 }
 
 /**
+ * Computes a tight world-space bounding box from visible meshes only,
+ * avoiding empty nodes, lights, or helper objects inflating dimensions.
+ */
+function computeTightMeshBox(root: THREE.Object3D): THREE.Box3 {
+  root.updateMatrixWorld(true);
+  const box = new THREE.Box3();
+  const meshBox = new THREE.Box3();
+  let foundMesh = false;
+
+  root.traverse((obj) => {
+    const mesh = obj as THREE.Mesh;
+    if (mesh.isMesh && mesh.visible && mesh.geometry) {
+      if (!mesh.geometry.boundingBox) mesh.geometry.computeBoundingBox();
+      if (mesh.geometry.boundingBox) {
+        meshBox.copy(mesh.geometry.boundingBox).applyMatrix4(mesh.matrixWorld);
+        if (!foundMesh) {
+          box.copy(meshBox);
+          foundMesh = true;
+        } else {
+          box.union(meshBox);
+        }
+      }
+    }
+  });
+
+  if (!foundMesh) {
+    box.setFromObject(root);
+  }
+  return box;
+}
+
+/**
  * Measures an imported 3D bus model and computes realistic Kerala bus scale,
  * heading orientation, grounding offset, and collider half-extents.
  */
@@ -1094,20 +1127,22 @@ export function computeAutoFitModConfig(
   baseConfig: BusModConfig,
   modelGroup: THREE.Group
 ): BusModConfig {
-  const cloneMeasure = new THREE.Box3().setFromObject(modelGroup);
+  modelGroup.scale.setScalar(1);
+  modelGroup.position.set(0, 0, 0);
+  modelGroup.rotation.set(0, 0, 0);
+  const cloneMeasure = computeTightMeshBox(modelGroup);
   const size = new THREE.Vector3();
   cloneMeasure.getSize(size);
 
   const longestHoriz = Math.max(size.x, size.z, 0.001);
   const scale = Number((10.6 / longestHoriz).toFixed(3));
-  const rotate90 = size.x > size.z * 1.15;
-  const rotY = rotate90 ? 90 : 0;
+  const rotY = 0;
 
-  const fittedW = (rotate90 ? size.z : size.x) * scale;
-  const fittedL = (rotate90 ? size.x : size.z) * scale;
+  const fittedW = size.x * scale;
+  const fittedL = size.z * scale;
   const fittedH = size.y * scale;
-  const halfW = Number(THREE.MathUtils.clamp(fittedW * 0.5, 0.9, 2.2).toFixed(2));
-  const halfL = Number(THREE.MathUtils.clamp(fittedL * 0.5, 2.5, 7.5).toFixed(2));
+  const halfW = Number(THREE.MathUtils.clamp(Math.min(fittedW, fittedL) * 0.5, 0.9, 2.2).toFixed(2));
+  const halfL = Number(THREE.MathUtils.clamp(Math.max(fittedW, fittedL) * 0.5, 2.5, 7.5).toFixed(2));
 
   return {
     ...baseConfig,
@@ -1136,5 +1171,6 @@ export function computeAutoFitModConfig(
     },
     showChassisWheels: false,
     autoFitted: true,
+    autoFitVersion: 2,
   };
 }

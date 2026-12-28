@@ -124,6 +124,7 @@ export class RidestarEngine {
   private engineOn = false;
   private gear = '1';
   private gearCooldownSec = 0;
+  private brakeHoldAtStopSec = 0;
   private handbrake = false;
   private doorsOpen = false;
   private doorProgress = 0;
@@ -737,29 +738,60 @@ export class RidestarEngine {
 
     if (brake > 0) {
       this.lastBraking = true;
-      const brakeStrength = 8.4 * gripFactor * brake;
-      if (Math.abs(this.busSpeedMs) < 0.3) {
-        this.busSpeedMs = 0;
+      if (this.busSpeedMs > 0.25) {
+        // Braking while moving forward
+        this.brakeHoldAtStopSec = 0;
+        const brakeStrength = 8.4 * gripFactor * brake;
+        accel = -brakeStrength;
+        if (this.busSpeedMs > 3 && Math.random() < dt * 1.2) {
+          this.audio.playAirBrake();
+        }
+      } else if (canDrive && !this.handbrake) {
+        // Full automatic: holding Brake while stopped automatically shifts to Reverse
+        this.brakeHoldAtStopSec += dt;
+        if (this.brakeHoldAtStopSec >= 0.25) {
+          if (this.gear !== 'R') {
+            this.gear = 'R';
+            this.audio.playGearShift();
+          }
+          const revMaxMs = GEAR_RATIOS['R'].maxKmh / 3.6;
+          if (this.busSpeedMs > -revMaxMs) {
+            accel = -GEAR_RATIOS['R'].accelForce * brake * 0.85;
+          }
+        } else {
+          this.busSpeedMs = 0;
+        }
       } else {
-        accel = -Math.sign(this.busSpeedMs) * brakeStrength;
-      }
-      if (this.busSpeedMs > 3 && Math.random() < dt * 1.2) {
-        this.audio.playAirBrake();
+        this.busSpeedMs = 0;
       }
     } else if (this.handbrake) {
       this.lastBraking = true;
+      this.brakeHoldAtStopSec = 0;
       if (Math.abs(this.busSpeedMs) < 0.25) {
         this.busSpeedMs = 0;
       } else {
         accel = -Math.sign(this.busSpeedMs) * 10.5;
       }
-    } else if (canDrive && throttle > 0 && gearSpec.dir !== 0) {
-      const targetMaxMs = gearSpec.maxKmh / 3.6;
-      const curForward = this.busSpeedMs * gearSpec.dir;
-      if (curForward < targetMaxMs) {
-        // Heavier, realistic diesel bus curve
-        const speedDropoff = 1 - Math.pow(Math.max(0, curForward) / (targetMaxMs + 4), 1.4);
-        accel = gearSpec.dir * gearSpec.accelForce * throttle * (0.45 + 0.55 * speedDropoff);
+    } else if (canDrive && throttle > 0) {
+      this.brakeHoldAtStopSec = 0;
+      // Full automatic: pressing Gas seamlessly shifts out of Reverse/Neutral into Drive
+      if (this.busSpeedMs < -0.25) {
+        this.lastBraking = true;
+        accel = 8.4 * gripFactor * throttle;
+      } else {
+        if (this.gear === 'R' || this.gear === 'N') {
+          this.gear = '1';
+          this.gearCooldownSec = 0.25;
+          this.audio.playGearShift();
+        }
+        const activeSpec = GEAR_RATIOS[this.gear] || GEAR_RATIOS['1'];
+        const targetMaxMs = activeSpec.maxKmh / 3.6;
+        const curForward = this.busSpeedMs;
+        if (curForward < targetMaxMs) {
+          // Heavier, realistic diesel bus curve
+          const speedDropoff = 1 - Math.pow(Math.max(0, curForward) / (targetMaxMs + 4), 1.4);
+          accel = activeSpec.accelForce * throttle * (0.45 + 0.55 * speedDropoff);
+        }
       }
       // Consume fuel realistically
       this.saveData.busFuel = Math.max(0, this.saveData.busFuel - dt * (0.14 + throttle * 0.22));
@@ -768,9 +800,13 @@ export class RidestarEngine {
         this.pushToast('Out of Diesel', 'Visit Bharat Fuels Station to refuel.', 'warning');
       }
     } else {
+      this.brakeHoldAtStopSec = 0;
       // Natural aerodynamic & heavy rolling resistance
       accel = -this.busSpeedMs * 0.42;
-      if (Math.abs(this.busSpeedMs) < 0.08) this.busSpeedMs = 0;
+      if (Math.abs(this.busSpeedMs) < 0.08) {
+        this.busSpeedMs = 0;
+        if (this.gear === 'R') this.gear = '1';
+      }
     }
 
     const prevSpeed = this.busSpeedMs;
@@ -880,7 +916,8 @@ export class RidestarEngine {
     const turn = turnL - turnR;
     this.charYaw += turn * 2.5 * dt;
 
-    const speed = running && this.stamina > 8 ? 6.4 : 3.5;
+    const canSprint = running && this.stamina > 2;
+    const speed = canSprint ? 7.8 : 3.5;
     let movedDist = 0;
     if (Math.abs(moveFwd) > 0.05) {
       const dx = -Math.sin(this.charYaw) * moveFwd * speed * dt;
@@ -911,10 +948,14 @@ export class RidestarEngine {
       this.charX = nx;
       this.charZ = nz;
 
-      if (running) this.stamina = Math.max(0, this.stamina - dt * 10);
-      this.audio.playFootstep(running);
+      if (canSprint) {
+        this.stamina = Math.max(0, this.stamina - dt * 5.5);
+      } else {
+        this.stamina = Math.min(100, this.stamina + dt * 5.0);
+      }
+      this.audio.playFootstep(canSprint);
     } else {
-      this.stamina = Math.min(100, this.stamina + dt * 6);
+      this.stamina = Math.min(100, this.stamina + dt * 10);
     }
 
     const gy = groundHeightAt(this.charX, this.charZ);
@@ -1168,6 +1209,11 @@ export class RidestarEngine {
     }
   }
 
+  public toggleRun(): void {
+    this.touchInput.run = !this.touchInput.run;
+    this.emitHud();
+  }
+
   public toggleHandbrake(): void {
     this.handbrake = !this.handbrake;
     this.audio.playAirBrake();
@@ -1238,6 +1284,7 @@ export class RidestarEngine {
         return;
       }
       this.playerMode = 'driving';
+      this.touchInput.run = false;
       this.playerChar.root.visible = false;
       this.doorsOpen = false;
       this.cameraMode = 'driver';
@@ -1441,9 +1488,12 @@ export class RidestarEngine {
     }
     try {
       const modGroup = await parseModArrayBuffer(buffer, cfg.fileFormat);
-      // Upgrade previously saved raw-scale mods automatically!
-      const effectiveCfg = cfg.autoFitted ? cfg : computeAutoFitModConfig(cfg, modGroup);
-      if (!cfg.autoFitted) {
+      // Upgrade previously saved raw-scale or auto-rotated v1 mods cleanly!
+      const effectiveCfg =
+        cfg.autoFitted && cfg.autoFitVersion === 2
+          ? cfg
+          : computeAutoFitModConfig(cfg, modGroup);
+      if (!cfg.autoFitted || cfg.autoFitVersion !== 2) {
         const idx = this.modConfigs.findIndex((m) => m.id === cfg.id);
         if (idx >= 0) this.modConfigs[idx] = effectiveCfg;
         persistModConfigs(this.modConfigs);
@@ -1522,6 +1572,7 @@ export class RidestarEngine {
       engineTemp: this.engineTemp,
       busHealth: this.saveData.busHealth,
       stamina: this.stamina,
+      isRunning: this.touchInput.run || this.keys.has('shift'),
       money: this.saveData.money,
       passengersOnBoard: this.passengers.onBoardCount,
       maxPassengers: this.passengers.maxPassengers,

@@ -33,8 +33,6 @@ interface HudProps {
   onOpenShop: () => void;
 }
 
-const AUTO_MODES = ['R', 'N', 'D'] as const;
-
 export const Hud: React.FC<HudProps> = ({
   hud,
   engine,
@@ -410,25 +408,13 @@ export const Hud: React.FC<HudProps> = ({
                 </span>
                 <span className="text-[10px] text-slate-400 uppercase">km/h</span>
               </div>
-              <div className="flex items-center gap-0.5 bg-white/5 rounded-md p-0.5 shrink-0">
-                {AUTO_MODES.map((m) => {
-                  const active =
-                    m === 'D' ? hud.gear !== 'R' && hud.gear !== 'N' : hud.gear === m;
-                  const label = m === 'D' && active ? `D${hud.gear}` : m;
-                  return (
-                    <button
-                      key={m}
-                      onClick={() => engine?.setGear(m)}
-                      className={`touch-control min-w-7 h-6 px-1.5 text-[11px] font-mono font-bold rounded cursor-pointer transition-colors ${
-                        active
-                          ? 'bg-amber-500 text-slate-950'
-                          : 'text-slate-400 hover:text-white'
-                      }`}
-                    >
-                      {label}
-                    </button>
-                  );
-                })}
+              <div className="flex items-center gap-1.5 bg-white/5 border border-white/10 rounded-md px-2 py-0.5 shrink-0">
+                <span className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">
+                  Auto
+                </span>
+                <span className="font-mono font-bold text-amber-400 text-xs tabular-nums min-w-5 text-center">
+                  {hud.gear === 'R' ? 'R' : hud.gear === 'N' ? 'N' : `D${hud.gear}`}
+                </span>
               </div>
               <div className="flex items-center gap-2 text-[10px] text-slate-300 tabular-nums shrink-0">
                 <div className="flex items-center gap-1.5">
@@ -547,17 +533,20 @@ export const Hud: React.FC<HudProps> = ({
             ) : (
               <div className="flex items-end gap-1.5">
                 <button
-                  onPointerDown={() => pressKey('run', true)}
-                  onPointerUp={() => pressKey('run', false)}
-                  onPointerLeave={() => pressKey('run', false)}
-                  className="touch-control px-3 h-12 sm:h-14 rounded-xl bg-amber-950/88 active:bg-amber-500 active:text-slate-950 border border-amber-400/40 text-amber-200 font-semibold text-xs cursor-pointer"
+                  onClick={() => engine?.toggleRun()}
+                  className={`touch-control px-3 h-12 sm:h-14 rounded-xl border font-semibold text-xs cursor-pointer transition-colors ${
+                    hud.isRunning
+                      ? 'bg-amber-500 border-amber-300 text-slate-950'
+                      : 'bg-amber-950/88 border-amber-400/40 text-amber-200'
+                  }`}
                 >
-                  Run
+                  {hud.isRunning ? 'Run ON' : 'Run'}
                 </button>
                 <button
                   onPointerDown={() => pressKey('brake', true)}
                   onPointerUp={() => pressKey('brake', false)}
                   onPointerLeave={() => pressKey('brake', false)}
+                  onPointerCancel={() => pressKey('brake', false)}
                   className="touch-control w-12 h-12 sm:w-14 sm:h-14 rounded-xl bg-[#0c1218]/85 border border-white/15 text-slate-100 text-lg font-bold cursor-pointer"
                 >
                   ▼
@@ -566,6 +555,7 @@ export const Hud: React.FC<HudProps> = ({
                   onPointerDown={() => pressKey('throttle', true)}
                   onPointerUp={() => pressKey('throttle', false)}
                   onPointerLeave={() => pressKey('throttle', false)}
+                  onPointerCancel={() => pressKey('throttle', false)}
                   className="touch-control w-12 h-14 sm:w-14 sm:h-16 rounded-xl bg-emerald-950/88 border border-emerald-400/40 text-emerald-100 text-lg font-bold cursor-pointer"
                 >
                   ▲
@@ -654,27 +644,17 @@ export const Hud: React.FC<HudProps> = ({
                 <span className="text-[10px] text-slate-400 uppercase">km/h</span>
               </div>
 
-              {/* Automatic Transmission Selector (R / N / D1-D5) */}
-              <div className="flex items-center gap-0.5 bg-white/5 rounded-md p-0.5">
-                {AUTO_MODES.map((m) => {
-                  const active =
-                    m === 'D' ? hud.gear !== 'R' && hud.gear !== 'N' : hud.gear === m;
-                  const label = m === 'D' && active ? `D${hud.gear}` : m;
-                  return (
-                    <button
-                      key={m}
-                      onClick={() => engine?.setGear(m)}
-                      title={m === 'D' ? 'Automatic Drive (1–5)' : m === 'R' ? 'Reverse' : 'Neutral'}
-                      className={`touch-control min-w-8 h-6 px-2 text-[11px] font-mono font-bold rounded cursor-pointer transition-colors ${
-                        active
-                          ? 'bg-amber-500 text-slate-950'
-                          : 'text-slate-400 hover:text-white'
-                      }`}
-                    >
-                      {label}
-                    </button>
-                  );
-                })}
+              {/* Automatic Transmission Readout (Gas = Auto D1–D5, hold Brake when stopped = Reverse) */}
+              <div
+                title="Automatic transmission: Gas shifts D1–D5, hold Brake at stop to Reverse"
+                className="flex items-center gap-1.5 bg-white/5 border border-white/10 rounded-md px-2.5 py-1"
+              >
+                <span className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">
+                  Auto
+                </span>
+                <span className="font-mono font-bold text-amber-400 text-xs tabular-nums min-w-5 text-center">
+                  {hud.gear === 'R' ? 'R' : hud.gear === 'N' ? 'N' : `D${hud.gear}`}
+                </span>
               </div>
 
               {/* Fuel & Temp */}

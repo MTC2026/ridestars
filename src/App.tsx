@@ -35,6 +35,7 @@ const INITIAL_HUD: HudSnapshot = {
   engineTemp: 76,
   busHealth: 100,
   stamina: 100,
+  isRunning: false,
   money: 2500,
   passengersOnBoard: 0,
   maxPassengers: 24,

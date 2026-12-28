@@ -472,15 +472,39 @@ export const GarageModal: React.FC<GarageModalProps> = ({
                         ...activeEditMod,
                         scale: parseFloat(e.target.value),
                         autoFitted: true,
+                        autoFitVersion: 2,
                       })
                     }
                     className="rs-range w-full"
                   />
                 </label>
-                <label className="block text-xs text-slate-300">
-                  <div className="flex justify-between mb-1">
+                <div className="space-y-1.5 text-xs text-slate-300">
+                  <div className="flex justify-between">
                     <span>Heading Rotation (Y)</span>
                     <span className="tabular-nums">{activeEditMod.rotationYDeg}°</span>
+                  </div>
+                  <div className="grid grid-cols-4 gap-1.5">
+                    {[-90, 0, 90, 180].map((deg) => (
+                      <button
+                        key={deg}
+                        type="button"
+                        onClick={() =>
+                          updateModField({
+                            ...activeEditMod,
+                            rotationYDeg: deg,
+                            autoFitted: true,
+                            autoFitVersion: 2,
+                          })
+                        }
+                        className={`py-1.5 rounded-md border text-[11px] font-mono font-semibold cursor-pointer transition-colors ${
+                          activeEditMod.rotationYDeg === deg
+                            ? 'bg-amber-500 border-amber-400 text-slate-950'
+                            : 'bg-white/5 border-white/10 text-slate-300 hover:bg-white/12'
+                        }`}
+                      >
+                        {deg}°
+                      </button>
+                    ))}
                   </div>
                   <input
                     type="range"
@@ -493,11 +517,12 @@ export const GarageModal: React.FC<GarageModalProps> = ({
                         ...activeEditMod,
                         rotationYDeg: parseInt(e.target.value, 10),
                         autoFitted: true,
+                        autoFitVersion: 2,
                       })
                     }
                     className="rs-range w-full"
                   />
-                </label>
+                </div>
                 <label className="block text-xs text-slate-300">
                   <div className="flex justify-between mb-1">
                     <span>Vertical Height Offset</span>

@@ -81,6 +81,7 @@ export interface BusModConfig {
   colliderHalfSize: Vec3Config;
   showChassisWheels?: boolean;
   autoFitted?: boolean;
+  autoFitVersion?: number;
   createdAt: number;
   sizeBytes: number;
 }
@@ -218,6 +219,7 @@ export interface HudSnapshot {
   engineTemp: number; // 65..115 C
   busHealth: number; // 0..100
   stamina: number; // 0..100
+  isRunning: boolean;
   money: number;
   passengersOnBoard: number;
   maxPassengers: number;
