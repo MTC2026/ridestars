@@ -16,12 +16,15 @@ import { Hud } from './components/Hud';
 import { GarageModal } from './components/GarageModal';
 import { SettingsModal } from './components/SettingsModal';
 import { ShopModal } from './components/ShopModal';
+import { MapModal } from './components/MapModal';
 
 const INITIAL_HUD: HudSnapshot = {
   started: false,
   paused: false,
   inGarage: false,
   playerMode: 'driving',
+  enteringBus: false,
+  rideState: null,
   engineOn: false,
   speedKmh: 0,
   rpm: 0,
@@ -122,6 +125,7 @@ function RidestarApp() {
     tab: 'customize',
   });
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [mapOpen, setMapOpen] = useState(false);
   const [activeShop, setActiveShop] = useState<ShopDefinition | null>(null);
   const [isFullscreen, setIsFullscreen] = useState(false);
 
@@ -160,6 +164,7 @@ function RidestarApp() {
 
   const openGarage = (tab: 'customize' | 'mods' = 'customize') => {
     setSettingsOpen(false);
+    setMapOpen(false);
     setActiveShop(null);
     setGarageOpen({ open: true, tab });
     engineRef.current?.setGarageOpen(true);
@@ -266,6 +271,11 @@ function RidestarApp() {
           isFullscreen={isFullscreen}
           onToggleFullscreen={() => void toggleFullscreen()}
           onOpenGarage={openGarage}
+          onOpenMap={() => {
+            setSettingsOpen(false);
+            setActiveShop(null);
+            setMapOpen(true);
+          }}
           onOpenSettings={() => setSettingsOpen(true)}
           onOpenShop={() => {
             if (hud.nearShopCounter) setActiveShop(hud.nearShopCounter);
@@ -340,6 +350,15 @@ function RidestarApp() {
           money={hud.money}
           onBuy={(item) => engineRef.current?.purchaseShopItem(item)}
           onClose={() => setActiveShop(null)}
+        />
+      )}
+
+      {/* Interactive Kerala Map & Taxi/Auto Ride Picker */}
+      {mapOpen && engineRef.current && (
+        <MapModal
+          engine={engineRef.current}
+          hud={hud}
+          onClose={() => setMapOpen(false)}
         />
       )}
     </div>

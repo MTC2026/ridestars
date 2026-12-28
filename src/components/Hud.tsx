@@ -7,6 +7,7 @@ import {
   Gauge,
   Hand,
   Lightbulb,
+  MapPin,
   Maximize2,
   Minimize2,
   Pause,
@@ -16,6 +17,7 @@ import {
   Volume2,
   Wrench,
   CloudRain,
+  Car,
 } from 'lucide-react';
 import { ControlMode, HudSnapshot } from '../game/types';
 import { RidestarEngine } from '../game/engine';
@@ -39,6 +41,7 @@ interface HudProps {
   isFullscreen: boolean;
   onToggleFullscreen: () => void;
   onOpenGarage: (tab?: 'customize' | 'mods') => void;
+  onOpenMap: () => void;
   onOpenSettings: () => void;
   onOpenShop: () => void;
 }
@@ -52,6 +55,7 @@ export const Hud: React.FC<HudProps> = ({
   isFullscreen,
   onToggleFullscreen,
   onOpenGarage,
+  onOpenMap,
   onOpenSettings,
   onOpenShop,
 }) => {
@@ -338,6 +342,14 @@ export const Hud: React.FC<HudProps> = ({
         <div className="flex flex-col items-end gap-2 shrink-0">
           <div className="pointer-events-auto flex items-center gap-1 sm:gap-1.5">
             <button
+              onClick={onOpenMap}
+              title="Map & Taxi / Auto Rides"
+              className="touch-control flex items-center gap-1.5 bg-[#0c1218]/88 hover:bg-[#1a2430] border border-emerald-400/35 text-emerald-200 rounded-lg px-2.5 py-2 text-xs font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <MapPin className="w-3.5 h-3.5 text-emerald-400" />
+              <span className="hidden sm:inline">Map / Taxi</span>
+            </button>
+            <button
               onClick={() => onOpenGarage('customize')}
               title="Garage"
               className="touch-control flex items-center gap-1.5 bg-[#0c1218]/88 hover:bg-[#1a2430] border border-white/10 text-slate-100 rounded-lg px-2.5 py-2 text-xs font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer"
@@ -436,49 +448,106 @@ export const Hud: React.FC<HudProps> = ({
         ))}
       </div>
 
-      {/* CONTEXTUAL WALK / DRIVE-IN REFUEL / SHOP ACTION PROMPTS */}
-      <div className="flex flex-col items-center gap-2 mb-1.5">
-        {hud.nearFuelBay && hud.playerMode === 'driving' && (
-          <div className="pointer-events-auto flex items-center gap-1.5 bg-[#0c1218]/92 border border-amber-400/50 rounded-xl px-3 py-2 text-xs">
-            <Fuel className="w-4 h-4 text-amber-400 shrink-0" />
-            <span className="text-slate-100 font-semibold hidden sm:inline mr-1">
-              {hud.nearFuelBay.name}
-            </span>
+      {/* ACTIVE LIVE RIDE BAR (Taxi ₹5 / Auto ₹3) — slim & unobstructed */}
+      {hud.rideState?.active && (
+        <div className="pointer-events-auto mx-auto mb-2 w-full max-w-md bg-[#0c1218]/92 border border-amber-400/45 rounded-xl px-3.5 py-2.5 flex flex-col gap-1.5">
+          <div className="flex items-center justify-between gap-2 text-xs sm:text-sm">
+            <div className="flex items-center gap-2 min-w-0">
+              <Car className={`w-4 h-4 shrink-0 ${hud.rideState.mode === 'taxi' ? 'text-amber-400' : 'text-emerald-400'}`} />
+              <span className="font-display font-bold text-white whitespace-nowrap">
+                {hud.rideState.mode === 'taxi' ? 'Kerala Taxi' : 'Auto Ride'}
+              </span>
+              <span className="text-white/30">→</span>
+              <span className="text-amber-200 font-medium truncate">
+                {hud.rideState.destinationName}
+              </span>
+            </div>
             <button
-              onClick={() => engine?.quickRefuel(false)}
-              className="touch-control bg-amber-500/25 hover:bg-amber-500/40 border border-amber-400/50 text-amber-200 font-semibold px-2.5 py-1.5 rounded-lg cursor-pointer whitespace-nowrap"
+              onClick={() => engine?.skipRide()}
+              className="touch-control shrink-0 px-2.5 py-1 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 font-semibold text-xs cursor-pointer whitespace-nowrap"
             >
-              +25% ₹220
-            </button>
-            <button
-              onClick={() => engine?.quickRefuel(true)}
-              className="touch-control bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold px-2.5 py-1.5 rounded-lg cursor-pointer whitespace-nowrap"
-            >
-              Full ₹580
+              Arrive Now
             </button>
           </div>
-        )}
-        {hud.nearShopCounter && hud.playerMode === 'walking' && (
-          <button
-            onClick={onOpenShop}
-            className="pointer-events-auto touch-control flex items-center gap-2 bg-amber-500 hover:bg-amber-400 text-slate-950 font-semibold px-4 py-2 rounded-lg text-sm cursor-pointer"
-          >
-            <Store className="w-4 h-4" />
-            <span>Open {hud.nearShopCounter.name}</span>
-          </button>
-        )}
-        {hud.nearBusDoor && hud.playerMode === 'walking' && (
-          <button
-            onClick={() => engine?.toggleEnterExitBus()}
-            className="pointer-events-auto touch-control flex items-center gap-2 bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-semibold px-4 py-2 rounded-lg text-sm cursor-pointer"
-          >
-            <Footprints className="w-4 h-4" />
-            <span>Enter Bus (F)</span>
-          </button>
-        )}
-      </div>
+          <div className="flex items-center gap-2">
+            <div className="flex-1 h-1.5 bg-white/10 rounded-full overflow-hidden">
+              <div
+                className={`h-full transition-all duration-150 ${hud.rideState.mode === 'taxi' ? 'bg-amber-400' : 'bg-emerald-400'}`}
+                style={{ width: `${Math.min(100, Math.round(hud.rideState.progress * 100))}%` }}
+              />
+            </div>
+            <span className="text-[11px] font-mono text-slate-300 tabular-nums shrink-0">
+              {Math.round(hud.rideState.progress * 100)}% · {hud.rideState.etaSec}s
+            </span>
+          </div>
+        </div>
+      )}
+
+      {/* BOARDING BUS ANIMATION PILL */}
+      {hud.enteringBus && (
+        <div className="mx-auto mb-3 bg-[#0c1218]/90 border border-emerald-400/50 text-emerald-200 rounded-xl px-4 py-2 text-xs sm:text-sm font-semibold flex items-center gap-2">
+          <Footprints className="w-4 h-4 text-emerald-400" />
+          <span>Boarding bus…</span>
+        </div>
+      )}
+
+      {/* CONTEXTUAL WALK / DRIVE-IN REFUEL / SHOP ACTION PROMPTS */}
+      {!hud.rideState?.active && !hud.enteringBus && (
+        <div className="flex flex-col items-center gap-2 mb-1.5">
+          {hud.nearFuelBay && hud.playerMode === 'driving' && (
+            <div className="pointer-events-auto flex items-center gap-1.5 bg-[#0c1218]/92 border border-amber-400/50 rounded-xl px-3 py-2 text-xs">
+              <Fuel className="w-4 h-4 text-amber-400 shrink-0" />
+              <span className="text-slate-100 font-semibold hidden sm:inline mr-1">
+                {hud.nearFuelBay.name}
+              </span>
+              <button
+                onClick={() => engine?.quickRefuel(false)}
+                className="touch-control bg-amber-500/25 hover:bg-amber-500/40 border border-amber-400/50 text-amber-200 font-semibold px-2.5 py-1.5 rounded-lg cursor-pointer whitespace-nowrap"
+              >
+                +25% ₹220
+              </button>
+              <button
+                onClick={() => engine?.quickRefuel(true)}
+                className="touch-control bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold px-2.5 py-1.5 rounded-lg cursor-pointer whitespace-nowrap"
+              >
+                Full ₹580
+              </button>
+            </div>
+          )}
+          <div className="flex flex-wrap items-center justify-center gap-2">
+            {hud.nearShopCounter && hud.playerMode === 'walking' && (
+              <button
+                onClick={onOpenShop}
+                className="pointer-events-auto touch-control flex items-center gap-2 bg-amber-500 hover:bg-amber-400 text-slate-950 font-semibold px-4 py-2 rounded-lg text-sm cursor-pointer"
+              >
+                <Store className="w-4 h-4" />
+                <span>Open {hud.nearShopCounter.name}</span>
+              </button>
+            )}
+            {hud.nearBusDoor && hud.playerMode === 'walking' && (
+              <button
+                onClick={() => engine?.toggleEnterExitBus()}
+                className="pointer-events-auto touch-control flex items-center gap-2 bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-semibold px-4 py-2 rounded-lg text-sm cursor-pointer"
+              >
+                <Footprints className="w-4 h-4" />
+                <span>Enter Bus (F)</span>
+              </button>
+            )}
+            {hud.playerMode === 'walking' && (
+              <button
+                onClick={onOpenMap}
+                className="pointer-events-auto touch-control flex items-center gap-2 bg-[#0c1218]/92 hover:bg-[#1a2430] border border-amber-400/50 text-amber-200 font-semibold px-3.5 py-2 rounded-lg text-xs sm:text-sm cursor-pointer"
+              >
+                <Car className="w-4 h-4 text-amber-400" />
+                <span>Taxi ₹5 / Map ₹3</span>
+              </button>
+            )}
+          </div>
+        </div>
+      )}
 
       {/* BOTTOM CONTROLS & INSTRUMENT CLUSTER */}
+      {!hud.rideState?.active && !hud.enteringBus && (
       <div className="flex flex-col gap-2 w-full sm:flex-row sm:items-end sm:justify-between sm:gap-4">
         {/* MOBILE ROW 1: Compact full-width instrument bar */}
         <div className="sm:hidden pointer-events-auto flex flex-col gap-1.5 bg-[#0c1218]/90 border border-white/10 rounded-xl px-2.5 py-1.5 w-full">
@@ -836,6 +905,7 @@ export const Hud: React.FC<HudProps> = ({
           )}
         </div>
       </div>
+      )}
     </div>
   );
 };

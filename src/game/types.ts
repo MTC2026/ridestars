@@ -201,11 +201,22 @@ export interface MinimapSnapshot {
   traffic: Array<{ x: number; z: number; yaw: number; type: string }>;
 }
 
+export interface RideState {
+  active: boolean;
+  mode: 'taxi' | 'auto';
+  cost: number;
+  destinationName: string;
+  progress: number; // 0..1
+  etaSec: number;
+}
+
 export interface HudSnapshot {
   started: boolean;
   paused: boolean;
   inGarage: boolean;
   playerMode: 'driving' | 'walking';
+  enteringBus: boolean;
+  rideState: RideState | null;
   engineOn: boolean;
   speedKmh: number;
   rpm: number; // 0..1

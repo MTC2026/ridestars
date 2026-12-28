@@ -389,6 +389,174 @@ export const BUS_STOPS: BusStopDef[] = [
   { id: 'wayanad', name: 'Wayanad Forest Gate', code: 'WYD', x: -60, z: -170, rotY: 0, zone: 'village', fareBase: 65 },
 ];
 
+export interface MapLandmark {
+  id: string;
+  name: string;
+  category: 'landmark' | 'terminal' | 'hospital' | 'worship' | 'fuel' | 'adventure';
+  x: number;
+  z: number;
+}
+
+export const MAP_LANDMARKS: MapLandmark[] = [
+  { id: 'kochi_term', name: 'Kochi Bus Terminal', category: 'terminal', x: -24, z: 48 },
+  { id: 'sabarimala_top', name: 'Sabarimala Hill Temple', category: 'worship', x: -380, z: 368 },
+  { id: 'toll_plaza', name: 'Sabarimala Toll Plaza', category: 'landmark', x: -162, z: 180 },
+  { id: 'churam_acc', name: 'Churam Hairpin 1', category: 'adventure', x: -252, z: 256 },
+  { id: 'cochin_air', name: 'Cochin Intl Airport', category: 'terminal', x: 332, z: -170 },
+  { id: 'kaloor_stad', name: 'Kaloor Concert Stadium', category: 'landmark', x: 146, z: 306 },
+  { id: 'mosque', name: 'Jama Masjid Mosque', category: 'worship', x: 46, z: -96 },
+  { id: 'church', name: 'St. Thomas Church', category: 'worship', x: -46, z: 118 },
+  { id: 'school', name: "St. Mary's School", category: 'landmark', x: -36, z: -48 },
+  { id: 'kuthiran', name: 'Kuthiran Tunnel', category: 'adventure', x: 210, z: -180 },
+  { id: 'periyar', name: 'Periyar Forest Tunnel', category: 'adventure', x: -292, z: -6 },
+  { id: 'idukki_mud', name: 'Idukki Forest Trail', category: 'adventure', x: -292, z: 80 },
+  { id: 'pamba_fuel_lm', name: 'Pamba Highway Fuels', category: 'fuel', x: -124, z: 194 },
+  { id: 'kochi_fuel_lm', name: 'Bharat Fuels Kochi', category: 'fuel', x: 22, z: 34 },
+  { id: 'med_hosp', name: 'Medical College Hospital', category: 'hospital', x: 14, z: 252 },
+  { id: 'air_hosp', name: 'Airport Care Hospital', category: 'hospital', x: 254, z: -170 },
+  { id: 'pala_v', name: 'Pala Village', category: 'landmark', x: -6, z: 326 },
+  { id: 'kumarakom_v', name: 'Kumarakom Village', category: 'landmark', x: 306, z: 118 },
+  { id: 'munnar_h', name: 'Munnar Hill Station', category: 'adventure', x: -172, z: -120 },
+];
+
+/**
+ * Generates a scenic road-following polyline route between any two world coordinates.
+ * Respects river bridges and climbs/descends the winding Sabarimala Churam mountain switchbacks!
+ */
+export function buildRoadRoute(
+  startX: number,
+  startZ: number,
+  endX: number,
+  endZ: number
+): Array<{ x: number; z: number; y: number }> {
+  const pts: Array<{ x: number; z: number }> = [];
+  const pushUnique = (x: number, z: number) => {
+    const last = pts[pts.length - 1];
+    if (!last || Math.hypot(x - last.x, z - last.z) > 4) {
+      pts.push({ x, z });
+    }
+  };
+
+  pushUnique(startX, startZ);
+
+  const isOnChuramSide = (x: number, z: number) => x < -195 && z > 186;
+  const startChuram = isOnChuramSide(startX, startZ);
+  const endChuram = isOnChuramSide(endX, endZ);
+
+  const nearestBridgeZ = (avgZ: number): number => {
+    const bridges = [-180, 0, 180, 310];
+    let best = bridges[0];
+    let bestD = Infinity;
+    for (const bz of bridges) {
+      const d = Math.abs(avgZ - bz);
+      if (d < bestD) {
+        bestD = d;
+        best = bz;
+      }
+    }
+    return best;
+  };
+
+  const addFlatGridLeg = (ax: number, az: number, bx: number, bz: number) => {
+    const crossesRiver =
+      (ax < RIVER_CENTER_X - 8 && bx > RIVER_CENTER_X + 8) ||
+      (ax > RIVER_CENTER_X + 8 && bx < RIVER_CENTER_X - 8);
+
+    if (crossesRiver) {
+      const bzBridge = nearestBridgeZ((az + bz) * 0.5);
+      // Route cleanly to west/east bridge approach on road axis
+      if (Math.abs(ax) > 12 && Math.abs(az - bzBridge) > 12) {
+        pushUnique(0, az);
+        pushUnique(0, bzBridge);
+      } else {
+        pushUnique(ax, bzBridge);
+      }
+      pushUnique(RIVER_CENTER_X - 24, bzBridge);
+      pushUnique(RIVER_CENTER_X + 24, bzBridge);
+      if (Math.abs(bz - bzBridge) > 12) {
+        pushUnique(bx > 260 ? 310 : Math.min(bx, 180), bzBridge);
+        pushUnique(bx > 260 ? 310 : Math.min(bx, 180), bz);
+      }
+    } else if (Math.hypot(bx - ax, bz - az) > 75) {
+      // Gently bend along major road axes so we don't cut across blocks
+      if (Math.abs(ax) < 40 && Math.abs(bz) > 40) {
+        pushUnique(0, az);
+        pushUnique(0, bz);
+      } else if (Math.abs(az - 180) < 30 || Math.abs(bz - 180) < 30) {
+        pushUnique(ax, 180);
+        pushUnique(bx, 180);
+      } else if (Math.abs(az + 180) < 30 || Math.abs(bz + 180) < 30) {
+        pushUnique(ax, -180);
+        pushUnique(bx, -180);
+      }
+    }
+    pushUnique(bx, bz);
+  };
+
+  if (startChuram && !endChuram) {
+    // Descend Churam down to Pamba (-180, 180)
+    const startIdx = findClosestChuramIndex(startX, startZ);
+    for (let i = startIdx; i >= 0; i -= 4) {
+      pushUnique(CHURAM_SAMPLES[i].x, CHURAM_SAMPLES[i].z);
+    }
+    pushUnique(-180, 180);
+    addFlatGridLeg(-180, 180, endX, endZ);
+  } else if (!startChuram && endChuram) {
+    // Drive to Pamba (-180, 180), then climb winding Churam!
+    addFlatGridLeg(startX, startZ, -180, 180);
+    const endIdx = findClosestChuramIndex(endX, endZ);
+    for (let i = 0; i <= endIdx; i += 4) {
+      pushUnique(CHURAM_SAMPLES[i].x, CHURAM_SAMPLES[i].z);
+    }
+    pushUnique(endX, endZ);
+  } else if (startChuram && endChuram) {
+    const i0 = findClosestChuramIndex(startX, startZ);
+    const i1 = findClosestChuramIndex(endX, endZ);
+    const step = i1 >= i0 ? 3 : -3;
+    for (let i = i0; step > 0 ? i <= i1 : i >= i1; i += step) {
+      pushUnique(CHURAM_SAMPLES[i].x, CHURAM_SAMPLES[i].z);
+    }
+    pushUnique(endX, endZ);
+  } else {
+    addFlatGridLeg(startX, startZ, endX, endZ);
+  }
+
+  // Subdivide long straight legs so elevation over bridges & hills stays buttery smooth
+  const refined: Array<{ x: number; z: number; y: number }> = [];
+  for (let i = 0; i < pts.length; i++) {
+    const a = pts[i];
+    if (i === 0) {
+      refined.push({ x: a.x, z: a.z, y: roadSurfaceHeightAt(a.x, a.z) });
+      continue;
+    }
+    const prev = pts[i - 1];
+    const dist = Math.hypot(a.x - prev.x, a.z - prev.z);
+    const steps = Math.max(1, Math.ceil(dist / 14));
+    for (let s = 1; s <= steps; s++) {
+      const t = s / steps;
+      const rx = prev.x + (a.x - prev.x) * t;
+      const rz = prev.z + (a.z - prev.z) * t;
+      refined.push({ x: rx, z: rz, y: roadSurfaceHeightAt(rx, rz) });
+    }
+  }
+  return refined;
+}
+
+function findClosestChuramIndex(x: number, z: number): number {
+  let best = 0;
+  let bestDSq = Infinity;
+  for (let i = 0; i < CHURAM_SAMPLES.length; i++) {
+    const dx = CHURAM_SAMPLES[i].x - x;
+    const dz = CHURAM_SAMPLES[i].z - z;
+    const dSq = dx * dx + dz * dz;
+    if (dSq < bestDSq) {
+      bestDSq = dSq;
+      best = i;
+    }
+  }
+  return best;
+}
+
 export const SHOPS: ShopDefinition[] = [
   {
     id: 'chayakada',

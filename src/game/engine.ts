@@ -8,6 +8,7 @@ import {
   GraphicsQuality,
   HudSnapshot,
   NotificationToast,
+  RideState,
   SaveData,
   ShopDefinition,
   ShopItem,
@@ -37,6 +38,7 @@ import { createHumanFigure, PlayerCharacter } from './character';
 import { PassengerSystem } from './passengers';
 import { WeatherState, WeatherSystem } from './weather';
 import {
+  buildRoadRoute,
   CHURAM_ACCIDENT_POS,
   FUEL_BAYS,
   getRoadInfo,
@@ -50,6 +52,7 @@ import {
   testCircleVsColliders,
   TOLL_GATE_POS,
 } from './worldData';
+import { createRideVehicleRig, RideVehicleRig } from './rideVehicle';
 
 const GEAR_RATIOS: Record<string, { maxKmh: number; accelForce: number; dir: number }> = {
   R: { maxKmh: 18, accelForce: 3.1, dir: -1 },
@@ -96,6 +99,7 @@ export class RidestarEngine {
   private traffic!: TrafficSystem;
   private playerChar!: PlayerCharacter;
   private passengers!: PassengerSystem;
+  private rideVehicle!: RideVehicleRig;
   private weather!: WeatherSystem;
   private sunLight!: THREE.DirectionalLight;
   private hemiLight!: THREE.HemisphereLight;
@@ -190,6 +194,40 @@ export class RidestarEngine {
   private lastFov = 58;
   private prevBusZ = 56;
   private prevBusX = -3.8;
+
+  // Entering Bus Animation state
+  private enteringBusAnim: {
+    active: boolean;
+    elapsed: number;
+    duration: number;
+    startX: number;
+    startY: number;
+    startZ: number;
+    startYaw: number;
+    doorX: number;
+    doorY: number;
+    doorZ: number;
+    cabinX: number;
+    cabinY: number;
+    cabinZ: number;
+  } | null = null;
+
+  // Live Taxi (₹5) / Auto Map Ride (₹3) state
+  private activeRide: {
+    mode: 'taxi' | 'auto';
+    cost: number;
+    destinationName: string;
+    points: Array<{ x: number; z: number; y: number }>;
+    segLengths: number[];
+    totalLength: number;
+    traveled: number;
+    speedMs: number;
+    x: number;
+    y: number;
+    z: number;
+    yaw: number;
+    pitch: number;
+  } | null = null;
 
   // Notifications
   private toastIdSeq = 1;
@@ -392,6 +430,10 @@ export class RidestarEngine {
     this.playerChar = createHumanFigure(0x1d4ed8, 0x1e293b);
     this.playerChar.root.visible = false;
     this.scene.add(this.playerChar.root);
+
+    // Build Kerala Taxi Sedan & Auto-Rickshaw for live map rides
+    this.rideVehicle = createRideVehicleRig();
+    this.scene.add(this.rideVehicle.root);
 
     // Build Passenger System (waiting at stops + onboard cabin riders)
     this.passengers = new PassengerSystem(this.bus.seatAnchors);
@@ -702,8 +744,14 @@ export class RidestarEngine {
     if (this.redLightCooldown > 0) this.redLightCooldown -= dt;
     if (this.solidHitCooldown > 0) this.solidHitCooldown -= dt;
 
-    // 6. Update Player Driving OR Walking
-    if (this.started && this.playerMode === 'driving') {
+    // 6. Update Player Driving OR Entering-Bus Anim OR Live Ride OR Walking
+    if (this.enteringBusAnim?.active) {
+      this.busSpeedMs = 0;
+      this.updateEnteringBusAnimation(dt);
+    } else if (this.activeRide) {
+      this.busSpeedMs *= Math.max(0, 1 - dt * 3.5);
+      this.updateActiveRide(dt);
+    } else if (this.started && this.playerMode === 'driving') {
       this.updateBusPhysics(dt, throttle, brake, steerL, steerR, wState.rainIntensity);
     } else if (this.started && this.playerMode === 'walking') {
       // Gently decelerate bus when parked
@@ -1222,6 +1270,59 @@ export class RidestarEngine {
       return;
     }
 
+    if (this.enteringBusAnim?.active) {
+      const anim = this.enteringBusAnim;
+      const t = Math.min(1, anim.elapsed / anim.duration);
+      const ease = t * t * (3 - 2 * t);
+      _localOffset.copy(this.bus.driverEyeOffset).applyAxisAngle(THREE.Object3D.DEFAULT_UP, this.busYaw);
+      const eyeX = this.busX + _localOffset.x;
+      const eyeY = this.busY + _localOffset.y;
+      const eyeZ = this.busZ + _localOffset.z;
+
+      const sideOutX = Math.cos(this.busYaw);
+      const sideOutZ = -Math.sin(this.busYaw);
+      const startCamX = anim.doorX - sideOutX * 4.8;
+      const startCamY = anim.doorY + 2.55;
+      const startCamZ = anim.doorZ - sideOutZ * 4.8;
+
+      _camPos.set(
+        THREE.MathUtils.lerp(startCamX, eyeX, ease),
+        THREE.MathUtils.lerp(startCamY, eyeY, ease),
+        THREE.MathUtils.lerp(startCamZ, eyeZ, ease)
+      );
+      _camTarget.set(
+        THREE.MathUtils.lerp(anim.doorX, eyeX - Math.sin(this.busYaw) * 14, ease),
+        THREE.MathUtils.lerp(anim.doorY + 1.5, eyeY - 0.45, ease),
+        THREE.MathUtils.lerp(anim.doorZ, eyeZ - Math.cos(this.busYaw) * 14, ease)
+      );
+      this.currentCamPos.lerp(_camPos, Math.min(1, dt * 10));
+      this.currentCamLook.lerp(_camTarget, Math.min(1, dt * 12));
+      this.camera.position.copy(this.currentCamPos);
+      this.camera.lookAt(this.currentCamLook);
+      return;
+    }
+
+    if (this.activeRide) {
+      const r = this.activeRide;
+      const dist = r.mode === 'taxi' ? 8.8 : 7.4;
+      const height = r.mode === 'taxi' ? 3.8 : 3.4;
+      _camPos.set(
+        r.x + Math.sin(r.yaw) * dist,
+        r.y + height,
+        r.z + Math.cos(r.yaw) * dist
+      );
+      _camTarget.set(
+        r.x - Math.sin(r.yaw) * 6.0,
+        r.y + 1.35,
+        r.z - Math.cos(r.yaw) * 6.0
+      );
+      this.currentCamPos.lerp(_camPos, Math.min(1, dt * 6.5));
+      this.currentCamLook.lerp(_camTarget, Math.min(1, dt * 8.0));
+      this.camera.position.copy(this.currentCamPos);
+      this.camera.lookAt(this.currentCamLook);
+      return;
+    }
+
     if (this.playerMode === 'walking') {
       const dist = 5.4;
       _camPos.set(
@@ -1400,6 +1501,7 @@ export class RidestarEngine {
   }
 
   public toggleEnterExitBus(): void {
+    if (this.enteringBusAnim?.active || this.activeRide) return;
     if (this.playerMode === 'driving') {
       if (Math.abs(this.busSpeedMs * 3.6) > 5) {
         this.pushToast('Stop First', 'Bring the bus to a halt before exiting.', 'warning');
@@ -1415,20 +1517,253 @@ export class RidestarEngine {
       this.playerChar.root.position.set(this.charX, groundHeightAt(this.charX, this.charZ), this.charZ);
       this.playerChar.root.rotation.y = this.charYaw;
       this.playerChar.root.visible = true;
-      this.pushToast('Walking Mode', 'Explore Kerala shops or press F near the door to re-enter.', 'info');
+      this.pushToast('Walking Mode', 'Use Map/Taxi (₹5 Taxi or ₹3 Auto) to go anywhere, or press F to enter.', 'info');
     } else {
       const dist = Math.hypot(this.charX - this.busX, this.charZ - this.busZ);
-      if (dist > 8.5) {
-        this.pushToast('Too Far', 'Walk closer to the bus door to board.', 'warning');
+      if (dist > 9.5) {
+        this.pushToast('Too Far', 'Walk closer to the bus door — or call a ₹5 Taxi from the Map!', 'warning');
         return;
       }
-      this.playerMode = 'driving';
+      // Smooth entering-bus animation: open door -> walk to door -> step up into cabin!
+      if (!this.doorsOpen) {
+        this.doorsOpen = true;
+        this.audio.playDoorSound(true);
+      }
       this.touchInput.run = false;
+      _localOffset.copy(this.bus.doorWorldOffset).applyAxisAngle(THREE.Object3D.DEFAULT_UP, this.busYaw);
+      const doorX = this.busX + _localOffset.x;
+      const doorZ = this.busZ + _localOffset.z;
+      const doorY = groundHeightAt(doorX, doorZ);
+      const cabinX = this.busX + _localOffset.x * 0.25;
+      const cabinZ = this.busZ + _localOffset.z * 0.25;
+      const cabinY = this.busY + 1.05;
+      this.enteringBusAnim = {
+        active: true,
+        elapsed: 0,
+        duration: 1.25,
+        startX: this.charX,
+        startY: groundHeightAt(this.charX, this.charZ),
+        startZ: this.charZ,
+        startYaw: this.charYaw,
+        doorX,
+        doorY,
+        doorZ,
+        cabinX,
+        cabinY,
+        cabinZ,
+      };
+      this.playerChar.root.visible = true;
+    }
+    this.emitHud();
+  }
+
+  private updateEnteringBusAnimation(dt: number): void {
+    const anim = this.enteringBusAnim;
+    if (!anim) return;
+    anim.elapsed += dt;
+    const t = Math.min(1, anim.elapsed / anim.duration);
+
+    if (t < 0.62) {
+      // Phase 1: walk briskly straight up to the open bus doorway
+      const p = t / 0.62;
+      const cx = THREE.MathUtils.lerp(anim.startX, anim.doorX, p);
+      const cz = THREE.MathUtils.lerp(anim.startZ, anim.doorZ, p);
+      const cy = THREE.MathUtils.lerp(anim.startY, anim.doorY, p);
+      this.playerChar.root.position.set(cx, cy, cz);
+      const dx = anim.doorX - anim.startX;
+      const dz = anim.doorZ - anim.startZ;
+      if (Math.hypot(dx, dz) > 0.15) {
+        this.playerChar.root.rotation.y = Math.atan2(-dx, -dz);
+      }
+      this.playerChar.animate(4.2, false, dt);
+      this.audio.playFootstep(false);
+    } else if (t < 0.96) {
+      // Phase 2: step up onto the bus stairs and into the cabin!
+      const p = (t - 0.62) / 0.34;
+      const cx = THREE.MathUtils.lerp(anim.doorX, anim.cabinX, p);
+      const cz = THREE.MathUtils.lerp(anim.doorZ, anim.cabinZ, p);
+      const cy = THREE.MathUtils.lerp(anim.doorY, anim.cabinY, p) + Math.sin(p * Math.PI) * 0.12;
+      this.playerChar.root.position.set(cx, cy, cz);
+      this.playerChar.root.rotation.y = Math.atan2(
+        -(anim.cabinX - anim.doorX),
+        -(anim.cabinZ - anim.doorZ)
+      );
+      this.playerChar.animate(2.6, false, dt);
+    }
+
+    if (t >= 1) {
+      this.enteringBusAnim = null;
+      this.playerMode = 'driving';
       this.playerChar.root.visible = false;
       this.doorsOpen = false;
+      this.audio.playDoorSound(false);
       this.cameraMode = 'driver';
-      this.pushToast('Driver Seat', 'Welcome back aboard.', 'safe');
+      this.pushToast('Driver Seat', 'Boarded bus. Ready to drive!', 'safe');
+      this.emitHud();
     }
+  }
+
+  public startMapRide(
+    destX: number,
+    destZ: number,
+    destinationName: string,
+    mode: 'taxi' | 'auto'
+  ): boolean {
+    if (this.enteringBusAnim?.active) return false;
+    const cost = mode === 'taxi' ? 5 : 3;
+    if (this.saveData.money < cost) {
+      this.pushToast('Insufficient Funds', `Need ₹${cost} for ${mode === 'taxi' ? 'Taxi' : 'Map Ride'}.`, 'warning');
+      return false;
+    }
+
+    const clampedX = THREE.MathUtils.clamp(destX, -490, 490);
+    const clampedZ = THREE.MathUtils.clamp(destZ, -490, 490);
+    const startX = this.playerMode === 'driving' ? this.busX : this.charX;
+    const startZ = this.playerMode === 'driving' ? this.busZ : this.charZ;
+    if (Math.hypot(clampedX - startX, clampedZ - startZ) < 12) {
+      this.pushToast('Already Here', 'Pick a farther destination on the map.', 'info');
+      return false;
+    }
+
+    // If driving, neatly step out of the bus first so it stays parked safely
+    if (this.playerMode === 'driving') {
+      this.handbrake = true;
+      this.doorsOpen = false;
+      this.busSpeedMs = 0;
+      this.playerMode = 'walking';
+    }
+
+    this.saveData.money -= cost;
+    this.audio.playFareChime();
+    persistSaveData(this.saveData);
+
+    const points = buildRoadRoute(startX, startZ, clampedX, clampedZ);
+    const segLengths: number[] = [];
+    let totalLength = 0;
+    for (let i = 0; i < points.length - 1; i++) {
+      const len = Math.hypot(
+        points[i + 1].x - points[i].x,
+        points[i + 1].z - points[i].z
+      );
+      segLengths.push(len);
+      totalLength += len;
+    }
+    const p0 = points[0];
+    const p1 = points[Math.min(1, points.length - 1)];
+    const initYaw = Math.atan2(-(p1.x - p0.x), -(p1.z - p0.z));
+
+    this.activeRide = {
+      mode,
+      cost,
+      destinationName,
+      points,
+      segLengths,
+      totalLength: Math.max(1, totalLength),
+      traveled: 0,
+      speedMs: mode === 'taxi' ? 28 : 20, // fast & fun scenic ride!
+      x: p0.x,
+      y: p0.y,
+      z: p0.z,
+      yaw: initYaw,
+      pitch: 0,
+    };
+    this.playerChar.root.visible = false;
+    this.rideVehicle.setMode(mode);
+    this.rideVehicle.root.position.set(p0.x, p0.y, p0.z);
+    this.rideVehicle.root.rotation.order = 'YXZ';
+    this.rideVehicle.root.rotation.set(0, initYaw, 0);
+    this.rideVehicle.root.visible = true;
+    this.pushToast(
+      mode === 'taxi' ? 'Taxi Departed (−₹5)' : 'Auto Ride Departed (−₹3)',
+      `Heading to ${destinationName}. Enjoy the Kerala view!`,
+      'reward'
+    );
+    this.emitHud();
+    return true;
+  }
+
+  private updateActiveRide(dt: number): void {
+    const r = this.activeRide;
+    if (!r) return;
+
+    r.traveled = Math.min(r.totalLength, r.traveled + r.speedMs * dt);
+
+    // Find current segment along polyline
+    let acc = 0;
+    let segIdx = 0;
+    while (segIdx < r.segLengths.length - 1 && acc + r.segLengths[segIdx] < r.traveled) {
+      acc += r.segLengths[segIdx];
+      segIdx++;
+    }
+    const segLen = Math.max(0.01, r.segLengths[segIdx] || 1);
+    const localT = THREE.MathUtils.clamp((r.traveled - acc) / segLen, 0, 1);
+    const a = r.points[segIdx];
+    const b = r.points[Math.min(r.points.length - 1, segIdx + 1)];
+
+    r.x = a.x + (b.x - a.x) * localT;
+    r.z = a.z + (b.z - a.z) * localT;
+    r.y = roadSurfaceHeightAt(r.x, r.z);
+
+    const dx = b.x - a.x;
+    const dz = b.z - a.z;
+    if (Math.hypot(dx, dz) > 0.2) {
+      const targetYaw = Math.atan2(-dx, -dz);
+      let diff = targetYaw - r.yaw;
+      while (diff > Math.PI) diff -= Math.PI * 2;
+      while (diff < -Math.PI) diff += Math.PI * 2;
+      r.yaw += diff * Math.min(1, dt * 8);
+      r.pitch = THREE.MathUtils.damp(r.pitch, Math.atan2(b.y - a.y, segLen), 8, dt);
+    }
+
+    this.rideVehicle.root.position.set(r.x, r.y, r.z);
+    this.rideVehicle.root.rotation.set(r.pitch, r.yaw, 0);
+    this.rideVehicle.spinWheels((r.speedMs * dt) / (r.mode === 'taxi' ? 0.36 : 0.27));
+    this.charX = r.x;
+    this.charZ = r.z;
+
+    if (r.traveled >= r.totalLength) {
+      this.finishActiveRide();
+    }
+  }
+
+  public skipRide(): void {
+    if (!this.activeRide) return;
+    this.finishActiveRide();
+  }
+
+  private finishActiveRide(): void {
+    const r = this.activeRide;
+    if (!r) return;
+    const dest = r.points[r.points.length - 1];
+    this.activeRide = null;
+    this.rideVehicle.root.visible = false;
+    this.charX = dest.x;
+    this.charZ = dest.z;
+    this.charYaw = r.yaw;
+    this.playerMode = 'walking';
+    this.playerChar.root.position.set(dest.x, groundHeightAt(dest.x, dest.z), dest.z);
+    this.playerChar.root.rotation.y = this.charYaw;
+    this.playerChar.root.visible = true;
+    this.audio.playFareChime();
+    this.pushToast('Arrived!', `Welcome to ${r.destinationName}. Use Map/Taxi anytime to return to your bus.`, 'safe');
+    this.emitHud();
+  }
+
+  public returnToBus(): void {
+    if (this.activeRide) {
+      this.activeRide = null;
+      this.rideVehicle.root.visible = false;
+    }
+    this.enteringBusAnim = null;
+    _localOffset.copy(this.bus.doorWorldOffset).applyAxisAngle(THREE.Object3D.DEFAULT_UP, this.busYaw);
+    this.charX = this.busX + _localOffset.x;
+    this.charZ = this.busZ + _localOffset.z;
+    this.charYaw = this.busYaw - Math.PI / 2;
+    this.playerMode = 'walking';
+    this.playerChar.root.position.set(this.charX, groundHeightAt(this.charX, this.charZ), this.charZ);
+    this.playerChar.root.rotation.y = this.charYaw;
+    this.playerChar.root.visible = true;
+    this.pushToast('Returned to Bus', 'Tap Enter Bus (F) to board!', 'info');
     this.emitHud();
   }
 
@@ -1713,7 +2048,23 @@ export class RidestarEngine {
   private emitHud(): void {
     const nearest = this.passengers.getNearestStop(this.busX, this.busZ);
     const nearDoor =
-      this.playerMode === 'walking' && Math.hypot(this.charX - this.busX, this.charZ - this.busZ) < 8.5;
+      this.playerMode === 'walking' &&
+      !this.activeRide &&
+      !this.enteringBusAnim?.active &&
+      Math.hypot(this.charX - this.busX, this.charZ - this.busZ) < 9.5;
+    const rideSnapshot: RideState | null = this.activeRide
+      ? {
+          active: true,
+          mode: this.activeRide.mode,
+          cost: this.activeRide.cost,
+          destinationName: this.activeRide.destinationName,
+          progress: this.activeRide.traveled / this.activeRide.totalLength,
+          etaSec: Math.max(
+            0,
+            Math.ceil((this.activeRide.totalLength - this.activeRide.traveled) / this.activeRide.speedMs)
+          ),
+        }
+      : null;
     const sigNS = getSignalState(this.simTimeSec, 'ns');
     const sigEW = getSignalState(this.simTimeSec, 'ew');
     const facingNS = Math.abs(Math.cos(this.busYaw)) >= Math.abs(Math.sin(this.busYaw));
@@ -1725,6 +2076,8 @@ export class RidestarEngine {
       paused: this.paused,
       inGarage: this.inGarage,
       playerMode: this.playerMode,
+      enteringBus: Boolean(this.enteringBusAnim?.active),
+      rideState: rideSnapshot,
       engineOn: this.engineOn,
       speedKmh: Math.abs(this.busSpeedMs * 3.6),
       rpm: this.rpm,
@@ -1802,6 +2155,7 @@ export class RidestarEngine {
     persistSaveData(this.saveData);
     this.audio.dispose();
     this.bus?.dispose();
+    this.rideVehicle?.dispose();
     this.traffic?.dispose();
     this.world?.dispose();
     this.textures?.dispose();
