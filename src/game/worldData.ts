@@ -1,9 +1,17 @@
 import { BusStopDef, ColliderBox, ShopDefinition, TrafficLightDef } from './types';
 
-export const WORLD_HALF_SIZE = 500;
+export const WORLD_HALF_SIZE = 540;
 export const RING_COORD = 180;
 export const RIVER_CENTER_X = 108;
 export const RIVER_HALF_WIDTH = 17; // river spans x = 91 .. 125
+
+// Key landmark coordinates shared by worldBuilder, trafficAI, engine & HUD minimap
+export const TOLL_GATE_POS = { x: -168, z: 180, name: 'Sabarimala Pamba Toll Plaza', fee: 50 };
+export const CHURAM_ACCIDENT_POS = { x: -271, z: 244 };
+export const FUEL_BAYS = [
+  { id: 'kochi_fuel', name: 'Bharat Fuels Drive-In', x: 22, z: 34, radius: 13 },
+  { id: 'pamba_fuel', name: 'Pamba Highway Fuels', x: -124, z: 194, radius: 13 },
+] as const;
 
 // ---------- CHURAM (SABARIMALA WINDING MOUNTAIN GHAT ROAD) ----------
 export interface ChuramPoint {
@@ -12,16 +20,12 @@ export interface ChuramPoint {
   y: number;
 }
 
-/**
- * Hand-crafted wide hairpin ghat road (Churam) climbing smoothly from
- * Pamba Foothill Junction (-180, 180, y=0) up to Sabarimala Hill Terminal (-385, 345, y=24m).
- */
 export const CHURAM_CONTROL_POINTS: ChuramPoint[] = [
   { x: -180, z: 180, y: 0.0 },
   { x: -215, z: 192, y: 1.6 },
   { x: -255, z: 205, y: 3.8 },
   { x: -285, z: 224, y: 6.2 },
-  { x: -252, z: 256, y: 9.0 },  // Hairpin 1
+  { x: -252, z: 256, y: 9.0 },  // Hairpin 1 (accident safely on outer shoulder)
   { x: -216, z: 274, y: 11.4 },
   { x: -252, z: 298, y: 14.0 }, // Hairpin 2
   { x: -308, z: 300, y: 16.8 },
@@ -32,9 +36,6 @@ export const CHURAM_CONTROL_POINTS: ChuramPoint[] = [
 
 export const CHURAM_HALF_WIDTH = 6.2;
 
-/**
- * Pre-sampled smooth polyline along the Churam ghat road for super-fast height & road queries.
- */
 function sampleChuramCurve(): ChuramPoint[] {
   const pts: ChuramPoint[] = [];
   const cp = CHURAM_CONTROL_POINTS;
@@ -67,11 +68,7 @@ function sampleChuramCurve(): ChuramPoint[] {
 
 export const CHURAM_SAMPLES: ChuramPoint[] = sampleChuramCurve();
 
-/**
- * Returns closest distance and road elevation along the Sabarimala Churam ghat road.
- */
 export function queryChuramRoad(x: number, z: number): { dist: number; height: number } {
-  // Fast reject bounding box around Churam
   if (x > -150 || x < -420 || z < 150 || z > 390) {
     return { dist: 999, height: 0 };
   }
@@ -98,41 +95,42 @@ export function queryChuramRoad(x: number, z: number): { dist: number; height: n
 }
 
 /**
- * Returns true if point lies on a river bridge corridor.
+ * Returns true if point is on one of the non-tarred mud / laterite Kerala adventure roads.
  */
+export function isOnDirtRoad(x: number, z: number): boolean {
+  // 1. Idukki Forest Dirt Trail (x = -292, z: -180..118) & link to (-180, -180)
+  if (Math.abs(x + 292) <= 6.2 && z >= -184 && z <= 120) return true;
+  if (Math.abs(z + 180) <= 6.2 && x >= -296 && x <= -178) return true;
+  // 2. Backwater Stadium / Pala Mud Loop (z = 310, x: 0..314) & East link (x = 310, z: 180..314)
+  if (Math.abs(z - 310) <= 6.2 && x >= -4 && x <= 316) return true;
+  if (Math.abs(x - 310) <= 6.2 && z >= 176 && z <= 316) return true;
+  return false;
+}
+
 export function isOnBridgeCorridor(x: number, z: number): boolean {
   const inRiverBand = Math.abs(x - RIVER_CENTER_X) < RIVER_HALF_WIDTH + 12;
   if (!inRiverBand) return false;
-  return Math.abs(z) < 9 || Math.abs(z - RING_COORD) < 9 || Math.abs(z + RING_COORD) < 9;
+  return (
+    Math.abs(z) < 9 ||
+    Math.abs(z - RING_COORD) < 9 ||
+    Math.abs(z + RING_COORD) < 9 ||
+    Math.abs(z - 310) < 9
+  );
 }
 
-/**
- * Returns true if (x, z) sits inside the high-altitude Munnar mountain snow zone.
- * Snow ONLY appears here — never across regular Kerala towns.
- */
 export function isInHighAltitudeSnowZone(x: number, z: number): boolean {
-  const dx = x - (-220);
-  const dz = z - (-220);
-  return Math.hypot(dx, dz) < 120;
+  return Math.hypot(x + 220, z + 220) < 120;
 }
 
-/**
- * Checks if point is inside Sabarimala Hill Terminal apron at the top of the Churam.
- */
 export function isInSabarimalaApron(x: number, z: number): boolean {
   return x >= -418 && x <= -355 && z >= 342 && z <= 402;
 }
 
-/**
- * Checks if point is inside Cochin International Airport apron/runway complex.
- */
+// Huge Cochin International Airport complex (COK)
 export function isInAirportZone(x: number, z: number): boolean {
-  return x >= 278 && x <= 470 && z >= -272 && z <= -118;
+  return x >= 278 && x <= 515 && z >= -322 && z <= -118;
 }
 
-/**
- * Computes distance to the nearest paved road centerline (for flat roadbed grading & wrong-side checks).
- */
 export function getRoadInfo(x: number, z: number): {
   onRoad: boolean;
   halfWidth: number;
@@ -147,22 +145,21 @@ export function getRoadInfo(x: number, z: number): {
     | 'churam'
     | 'airport_exp'
     | 'village_spur'
+    | 'dirt'
     | 'none';
   wrongSideForYaw: (yaw: number) => boolean;
 } {
-  // Check bus terminal apron (x: -66..-10, z: 34..66)
   if (x >= -64 && x <= -10 && z >= 34 && z <= 66) {
     return { onRoad: true, halfWidth: 30, roadId: 'terminal', wrongSideForYaw: () => false };
   }
-
-  // Sabarimala hilltop terminal apron
   if (isInSabarimalaApron(x, z)) {
     return { onRoad: true, halfWidth: 30, roadId: 'churam', wrongSideForYaw: () => false };
   }
-
-  // Airport complex & apron
   if (isInAirportZone(x, z)) {
-    return { onRoad: true, halfWidth: 60, roadId: 'airport_exp', wrongSideForYaw: () => false };
+    return { onRoad: true, halfWidth: 80, roadId: 'airport_exp', wrongSideForYaw: () => false };
+  }
+  if (isOnDirtRoad(x, z)) {
+    return { onRoad: true, halfWidth: 6.0, roadId: 'dirt', wrongSideForYaw: () => false };
   }
 
   // Main 4-lane NH highway along x = 0 (extended south to Pala Village z = 365)
@@ -173,16 +170,13 @@ export function getRoadInfo(x: number, z: number): {
       roadId: 'nh',
       wrongSideForYaw: (yaw: number) => {
         const fwdZ = -Math.cos(yaw);
-        // Going North (fwdZ < -0.5): Indian LEFT lane is x < 0.
         if (fwdZ < -0.5 && x > 1.9 && Math.abs(z) > 12 && z < 340) return true;
-        // Going South (fwdZ > 0.5): Indian LEFT lane is x > 0.
         if (fwdZ > 0.5 && x < -1.9 && Math.abs(z) > 12 && z < 340) return true;
         return false;
       },
     };
   }
 
-  // Town Avenue along z = 0 (extended east to Kumarakom village link x = 320)
   if (Math.abs(z) <= 6.5 && x >= -220 && x <= 320) {
     return {
       onRoad: true,
@@ -197,7 +191,6 @@ export function getRoadInfo(x: number, z: number): {
     };
   }
 
-  // Outer Ring Roads
   if (Math.abs(z + RING_COORD) <= 6.5 && x >= -RING_COORD - 7 && x <= 300) {
     return { onRoad: true, halfWidth: 6.0, roadId: 'ring_n', wrongSideForYaw: () => false };
   }
@@ -210,18 +203,13 @@ export function getRoadInfo(x: number, z: number): {
   if (Math.abs(x + RING_COORD) <= 6.5 && Math.abs(z) <= RING_COORD + 7) {
     return { onRoad: true, halfWidth: 6.0, roadId: 'ring_w', wrongSideForYaw: () => false };
   }
-
-  // East Village Link (Kumarakom Backwater Village Road at x = 310, z: 0..180)
   if (Math.abs(x - 310) <= 6.5 && z >= -4 && z <= 184) {
     return { onRoad: true, halfWidth: 6.0, roadId: 'village_spur', wrongSideForYaw: () => false };
   }
-
-  // West Idukki Village Spur (z = 115, x: -290..-180)
   if (Math.abs(z - 115) <= 6.5 && x >= -295 && x <= -178) {
     return { onRoad: true, halfWidth: 6.0, roadId: 'village_spur', wrongSideForYaw: () => false };
   }
 
-  // Sabarimala Churam Mountain Slope Road
   const ch = queryChuramRoad(x, z);
   if (ch.dist <= CHURAM_HALF_WIDTH + 0.8) {
     return { onRoad: true, halfWidth: CHURAM_HALF_WIDTH, roadId: 'churam', wrongSideForYaw: () => false };
@@ -230,26 +218,26 @@ export function getRoadInfo(x: number, z: number): {
   return { onRoad: false, halfWidth: 0, roadId: 'none', wrongSideForYaw: () => false };
 }
 
-/**
- * Deterministic height function for Kerala terrain, river channel, bridge arches,
- * Sabarimala Churam winding ghat slope road, and Munnar mountain peak.
- */
 export function groundHeightAt(x: number, z: number): number {
-  // Smooth arch bridge deck over river on road corridors
+  // Smooth arch bridge deck over river on road corridors (including south mud loop!)
   const dRiver = Math.abs(x - RIVER_CENTER_X);
   const onBridgeZ =
-    Math.abs(z) < 7.2 || Math.abs(z - RING_COORD) < 7.2 || Math.abs(z + RING_COORD) < 7.2;
+    Math.abs(z) < 7.2 ||
+    Math.abs(z - RING_COORD) < 7.2 ||
+    Math.abs(z + RING_COORD) < 7.2 ||
+    Math.abs(z - 310) < 7.2;
   if (onBridgeZ && dRiver < RIVER_HALF_WIDTH + 10) {
     const t = Math.max(0, 1 - dRiver / (RIVER_HALF_WIDTH + 10));
     return Math.sin(t * Math.PI * 0.5) * 3.0;
   }
 
-  // Flat paved zones: Cochin Airport, Sabarimala hilltop apron, Kochi town & terminal
+  // Flat zones
   if (isInAirportZone(x, z)) return 0;
   if (isInSabarimalaApron(x, z)) return 24.0;
-  const inTerminal = x > -72 && x < -4 && z > 24 && z < 72;
-  const inTownCore = Math.abs(x) < 75 && Math.abs(z) < 75;
-  if (inTownCore || inTerminal) return 0;
+  if (Math.abs(x) < 75 && Math.abs(z) < 75) return 0; // town core
+  if (x > -72 && x < -4 && z > 24 && z < 72) return 0; // terminal
+  if (Math.hypot(x - 196, z - 262) < 62) return 0; // Kaloor Stadium flat ground
+  if (x > -145 && x < -102 && z > 176 && z < 212) return 0; // Pamba Drive-In Petrol Pump
 
   // River bed depression
   if (dRiver < RIVER_HALF_WIDTH + 6 && !onBridgeZ) {
@@ -257,10 +245,9 @@ export function groundHeightAt(x: number, z: number): number {
     return -3.2 * (1 - norm * norm);
   }
 
-  // Sabarimala Churam mountain roadbed carving & plateau blending
   const ch = queryChuramRoad(x, z);
 
-  // Sabarimala Western Ghats massif in the SW corner around (-385, 355)
+  // Sabarimala massif
   const sabDist = Math.hypot(x + 390, z - 365);
   let sabHill = 0;
   if (sabDist < 240) {
@@ -268,7 +255,7 @@ export function groundHeightAt(x: number, z: number): number {
     sabHill = t * t * 32;
   }
 
-  // Munnar high-altitude mountain hills in the NW sector
+  // Munnar high-altitude mountain hills
   const mDist = Math.hypot(x + 255, z + 255);
   let mountain = 0;
   if (mDist < 155) {
@@ -276,27 +263,29 @@ export function groundHeightAt(x: number, z: number): number {
     mountain = t * t * 36;
   }
 
-  // Background scenic hill ridge along far north & far south-east perimeter
-  const hillNE = Math.max(0, 1 - Math.hypot(x - 420, z + 430) / 170);
-  const hillSE = Math.max(0, 1 - Math.hypot(x - 460, z - 390) / 190);
+  const hillNE = Math.max(0, 1 - Math.hypot(x - 440, z + 450) / 170);
+  const hillSE = Math.max(0, 1 - Math.hypot(x - 470, z - 400) / 190);
   const outerHills =
     Math.sin(x * 0.015) * Math.cos(z * 0.015) * 3.8 +
     Math.sin(x * 0.036 + z * 0.028) * 1.4 +
     hillNE * hillNE * 24 +
     hillSE * hillSE * 24;
 
-  // Keep primary flat road corridors level at y = 0
+  // Keep flat roads, tunnels, and mud trails level (tunnel hills sit over road mesh!)
   const roadDistNH = Math.abs(x) < 14 && z >= -240 && z <= 380 ? Math.abs(x) : 999;
   const roadDistEW = Math.abs(z) < 12 && x >= -230 && x <= 330 ? Math.abs(z) : 999;
   const ringN = Math.abs(z + RING_COORD) < 12 && x >= -RING_COORD - 12 && x <= 310 ? Math.abs(z + RING_COORD) : 999;
   const ringS = Math.abs(z - RING_COORD) < 12 && x >= -RING_COORD - 12 && x <= 325 ? Math.abs(z - RING_COORD) : 999;
   const ringE = Math.abs(x - RING_COORD) < 12 && Math.abs(z) < RING_COORD + 12 ? Math.abs(x - RING_COORD) : 999;
   const ringW = Math.abs(x + RING_COORD) < 12 && Math.abs(z) < RING_COORD + 12 ? Math.abs(x + RING_COORD) : 999;
-  const kumarakomLink = Math.abs(x - 310) < 12 && z >= -10 && z <= 190 ? Math.abs(x - 310) : 999;
+  const kumarakomLink = Math.abs(x - 310) < 12 && z >= -10 && z <= 320 ? Math.abs(x - 310) : 999;
   const idukkiLink = Math.abs(z - 115) < 12 && x >= -300 && x <= -175 ? Math.abs(z - 115) : 999;
+  const dirtW = Math.abs(x + 292) < 12 && z >= -190 && z <= 125 ? Math.abs(x + 292) : 999;
+  const dirtN = Math.abs(z + 180) < 12 && x >= -300 && x <= -175 ? Math.abs(z + 180) : 999;
+  const dirtS = Math.abs(z - 310) < 12 && x >= -8 && x <= 320 ? Math.abs(z - 310) : 999;
   const airportEdge =
-    x >= 265 && x <= 485 && z >= -285 && z <= -105
-      ? Math.max(0, Math.min(x - 265, 485 - x, z + 285, -105 - z) < 14 ? 8 : 999)
+    x >= 265 && x <= 528 && z >= -335 && z <= -105
+      ? Math.max(0, Math.min(x - 265, 528 - x, z + 335, -105 - z) < 14 ? 8 : 999)
       : 999;
 
   const distToNearestFlat = Math.min(
@@ -308,25 +297,22 @@ export function groundHeightAt(x: number, z: number): number {
     ringW,
     kumarakomLink,
     idukkiLink,
+    dirtW,
+    dirtN,
+    dirtS,
     airportEdge
   );
-  const blendFlat =
-    distToNearestFlat < 12 ? Math.max(0, (distToNearestFlat - 8) / 4) : 1;
+  const blendFlat = distToNearestFlat < 12 ? Math.max(0, (distToNearestFlat - 8) / 4) : 1;
 
-  // Base hills around world
   let h = Math.max(sabHill, mountain + outerHills * 0.5) * blendFlat;
 
-  // Smoothly blend terrain right up to the Churam ghat roadbed so it hugs the mountainside!
   if (ch.dist < 30) {
-    if (ch.dist <= CHURAM_HALF_WIDTH + 1.5) {
-      return ch.height;
-    }
+    if (ch.dist <= CHURAM_HALF_WIDTH + 1.5) return ch.height;
     const blend = (ch.dist - (CHURAM_HALF_WIDTH + 1.5)) / (30 - (CHURAM_HALF_WIDTH + 1.5));
     const smooth = blend * blend * (3 - 2 * blend);
     h = ch.height * (1 - smooth) + h * smooth;
   }
 
-  // Smooth transition apron around Sabarimala hilltop
   const dApronX = Math.max(0, Math.max(-418 - x, x + 355));
   const dApronZ = Math.max(0, Math.max(342 - z, z - 402));
   const dApron = Math.hypot(dApronX, dApronZ);
@@ -339,13 +325,13 @@ export function groundHeightAt(x: number, z: number): number {
   return Math.max(0, h);
 }
 
-/**
- * Returns the surface height including bridge decks & Churam mountain road for driving/walking physics.
- */
 export function roadSurfaceHeightAt(x: number, z: number): number {
   const dRiver = Math.abs(x - RIVER_CENTER_X);
   const onBridgeZ =
-    Math.abs(z) < 7.2 || Math.abs(z - RING_COORD) < 7.2 || Math.abs(z + RING_COORD) < 7.2;
+    Math.abs(z) < 7.2 ||
+    Math.abs(z - RING_COORD) < 7.2 ||
+    Math.abs(z + RING_COORD) < 7.2 ||
+    Math.abs(z - 310) < 7.2;
   if (onBridgeZ && dRiver < RIVER_HALF_WIDTH + 10) {
     const t = Math.max(0, 1 - dRiver / (RIVER_HALF_WIDTH + 10));
     return Math.sin(t * Math.PI * 0.5) * 3.0;
@@ -359,12 +345,19 @@ export function roadSurfaceHeightAt(x: number, z: number): number {
 export function getZoneNameAt(x: number, z: number): string {
   if (isInSabarimalaApron(x, z)) return 'Sabarimala Hill Temple';
   if (queryChuramRoad(x, z).dist < 18) return 'Sabarimala Churam (Ghat)';
+  if (Math.hypot(x - TOLL_GATE_POS.x, z - TOLL_GATE_POS.z) < 26) return 'Sabarimala Toll Plaza';
+  if (Math.hypot(x - 196, z - 262) < 58) return 'Kaloor Stadium Concert';
   if (isInAirportZone(x, z)) return 'Cochin Intl Airport (COK)';
+  if (x > 212 && x < 252 && Math.abs(z + 180) < 16) return 'Kuthiran Highway Tunnel';
+  if (Math.abs(x + 292) < 16 && z > -52 && z < -8) return 'Periyar Forest Tunnel';
+  if (isOnDirtRoad(x, z)) return 'Unpaved Forest Mud Trail';
   if (x > 200 && z < -120) return 'Airport Expressway';
   if (x > 260 && z > 20) return 'Kumarakom Village';
   if (x < -195 && z > 75 && z < 160) return 'Idukki Spice Village';
   if (z > 280) return 'Pala Local Village';
   if (z > 220 && z <= 280 && Math.abs(x) < 75) return 'Medical College Hospital';
+  if (Math.hypot(x - 62, z + 96) < 26) return 'Jama Masjid (Mosque)';
+  if (Math.hypot(x + 62, z - 118) < 26) return 'St. Thomas Church';
   if (isInHighAltitudeSnowZone(x, z)) return 'Munnar High Range';
   if (Math.abs(x - RIVER_CENTER_X) < 30 && Math.abs(z) < 200) return 'Alappuzha Backwaters';
   if (x >= -64 && x <= -12 && z >= 34 && z <= 66) return 'Kochi Bus Terminal';
@@ -375,16 +368,18 @@ export function getZoneNameAt(x: number, z: number): string {
   return 'NH 66 Kerala Corridor';
 }
 
-// ---------- BUS STOPS ----------
 export const BUS_STOPS: BusStopDef[] = [
   { id: 'kochi_terminal', name: 'Kochi Bus Terminal', code: 'KCH', x: -10.8, z: 48, rotY: Math.PI / 2, zone: 'town', fareBase: 25 },
   { id: 'malabar_hospital', name: 'Malabar Hospital', code: 'MBH', x: 10.8, z: -62, rotY: -Math.PI / 2, zone: 'town', fareBase: 30 },
   { id: 'kochi_north', name: 'Edappally Junction', code: 'EDP', x: -10.8, z: -58, rotY: Math.PI / 2, zone: 'highway', fareBase: 35 },
+  { id: 'jama_masjid', name: 'Jama Masjid Mosque', code: 'MSJ', x: 46, z: -96, rotY: 0, zone: 'town', fareBase: 40 },
+  { id: 'st_thomas_church', name: 'St. Thomas Church', code: 'CHR', x: -46, z: 118, rotY: Math.PI, zone: 'town', fareBase: 40 },
   { id: 'alappuzha', name: 'Alappuzha Backwaters', code: 'ALP', x: 76, z: -9.5, rotY: 0, zone: 'backwater', fareBase: 40 },
   { id: 'thrissur', name: 'Thrissur Roundabout', code: 'TSR', x: 170, z: -55, rotY: Math.PI / 2, zone: 'town', fareBase: 55 },
   { id: 'kottayam', name: 'Kottayam Tea Stop', code: 'KTM', x: 10.8, z: 122, rotY: -Math.PI / 2, zone: 'village', fareBase: 45 },
   { id: 'medical_college', name: 'Medical College Hospital', code: 'MCH', x: 10.8, z: 252, rotY: -Math.PI / 2, zone: 'town', fareBase: 55 },
   { id: 'pala_village', name: 'Pala Village Square', code: 'PLA', x: -10.8, z: 326, rotY: Math.PI / 2, zone: 'village', fareBase: 65 },
+  { id: 'kaloor_stadium', name: 'Kaloor Concert Stadium', code: 'STD', x: 146, z: 302, rotY: 0, zone: 'town', fareBase: 85 },
   { id: 'idukki_village', name: 'Idukki Spice Village', code: 'IDK', x: -262, z: 124, rotY: Math.PI, zone: 'village', fareBase: 70 },
   { id: 'sabarimala', name: 'Sabarimala Hill Terminal', code: 'SBR', x: -372, z: 368, rotY: Math.PI / 2, zone: 'mountain', fareBase: 120 },
   { id: 'airport_hospital', name: 'Airport Care Hospital', code: 'ACH', x: 254, z: -170, rotY: 0, zone: 'town', fareBase: 75 },
@@ -394,7 +389,6 @@ export const BUS_STOPS: BusStopDef[] = [
   { id: 'wayanad', name: 'Wayanad Forest Gate', code: 'WYD', x: -60, z: -170, rotY: 0, zone: 'village', fareBase: 65 },
 ];
 
-// ---------- ENTERABLE SHOPS & BUILDINGS ----------
 export const SHOPS: ShopDefinition[] = [
   {
     id: 'chayakada',
@@ -501,9 +495,9 @@ export const SHOPS: ShopDefinition[] = [
   {
     id: 'petrol_station',
     name: 'Bharat Fuels Station',
-    malayalamSubtitle: 'Diesel, Air & Lubricants',
+    malayalamSubtitle: 'Drive-In Diesel & Air',
     category: 'petrol',
-    x: 26,
+    x: 32,
     z: 34,
     rotY: -Math.PI / 2,
     width: 9,
@@ -512,7 +506,7 @@ export const SHOPS: ShopDefinition[] = [
     wallColor: '#f1f5f9',
     accentColor: '#d97706',
     doorOffsetX: 0,
-    counterPos: { x: 28, z: 34 },
+    counterPos: { x: 30, z: 34 },
     items: [
       { id: 'diesel_25', name: 'Diesel Top-Up (+25%)', description: 'Quick bus tank refill', price: 220, effect: 'fuel' },
       { id: 'diesel_full', name: 'Full Diesel Tank', description: 'Fill tank to 100% capacity', price: 580, effect: 'fuel' },
@@ -540,7 +534,6 @@ export const SHOPS: ShopDefinition[] = [
   },
 ];
 
-// ---------- TRAFFIC LIGHTS (Kochi Junction x=0, z=0) ----------
 export const TRAFFIC_LIGHTS: TrafficLightDef[] = [
   { id: 'tl_n', junctionX: 0, junctionZ: 0, axis: 'ns', posX: -9.8, posZ: 10.5, stopLineZ: 10.8, dirSign: -1, facingAngle: Math.PI },
   { id: 'tl_s', junctionX: 0, junctionZ: 0, axis: 'ns', posX: 9.8, posZ: -10.5, stopLineZ: -10.8, dirSign: 1, facingAngle: 0 },
@@ -565,7 +558,7 @@ export function createStaticColliders(): ColliderBox[] {
 }
 
 /**
- * Checks whether a point (with radius r) collides with any box/circle collider.
+ * Ultra-fast circle vs collider test with broad-phase early-reject bounding check.
  */
 export function testCircleVsColliders(
   x: number,
@@ -576,9 +569,11 @@ export function testCircleVsColliders(
   for (let i = 0; i < colliders.length; i++) {
     const c = colliders[i];
     if (c.radius !== undefined) {
-      const dx = x - c.x;
-      const dz = z - c.z;
       const minD = r + c.radius;
+      const dx = x - c.x;
+      if (dx > minD || dx < -minD) continue;
+      const dz = z - c.z;
+      if (dz > minD || dz < -minD) continue;
       const dSq = dx * dx + dz * dz;
       if (dSq < minD * minD) {
         const d = Math.sqrt(dSq) || 0.001;
@@ -588,11 +583,16 @@ export function testCircleVsColliders(
       continue;
     }
 
+    // Fast broad-phase reject before trig
+    const maxR = c.halfX + c.halfZ + r;
     const dx = x - c.x;
+    if (dx > maxR || dx < -maxR) continue;
     const dz = z - c.z;
+    if (dz > maxR || dz < -maxR) continue;
+
     const ang = -(c.rotY ?? 0);
-    const cos = Math.cos(ang);
-    const sin = Math.sin(ang);
+    const cos = ang === 0 ? 1 : Math.cos(ang);
+    const sin = ang === 0 ? 0 : Math.sin(ang);
     const lx = dx * cos - dz * sin;
     const lz = dx * sin + dz * cos;
 
@@ -606,8 +606,8 @@ export function testCircleVsColliders(
       const pen = r - d;
       const nxL = dSq > 0.00001 ? diffX / d : Math.abs(lx / c.halfX) > Math.abs(lz / c.halfZ) ? Math.sign(lx || 1) : 0;
       const nzL = dSq > 0.00001 ? diffZ / d : Math.abs(lx / c.halfX) > Math.abs(lz / c.halfZ) ? 0 : Math.sign(lz || 1);
-      const cosW = Math.cos(-ang);
-      const sinW = Math.sin(-ang);
+      const cosW = ang === 0 ? 1 : Math.cos(-ang);
+      const sinW = ang === 0 ? 0 : Math.sin(-ang);
       return {
         hit: c,
         pushX: (nxL * cosW - nzL * sinW) * pen,

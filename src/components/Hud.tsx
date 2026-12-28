@@ -3,6 +3,7 @@ import {
   Camera,
   DoorOpen,
   Footprints,
+  Fuel,
   Gauge,
   Hand,
   Lightbulb,
@@ -18,7 +19,16 @@ import {
 } from 'lucide-react';
 import { ControlMode, HudSnapshot } from '../game/types';
 import { RidestarEngine } from '../game/engine';
-import { BUS_STOPS, CHURAM_SAMPLES, RING_COORD, RIVER_CENTER_X, SHOPS } from '../game/worldData';
+import {
+  BUS_STOPS,
+  CHURAM_ACCIDENT_POS,
+  CHURAM_SAMPLES,
+  FUEL_BAYS,
+  RING_COORD,
+  RIVER_CENTER_X,
+  SHOPS,
+  TOLL_GATE_POS,
+} from '../game/worldData';
 
 interface HudProps {
   hud: HudSnapshot;
@@ -60,7 +70,7 @@ export const Hud: React.FC<HudProps> = ({
 
     const w = canvas.width;
     const h = canvas.height;
-    const scale = w / 960; // shows entire expanded Kerala world (+-480m)
+    const scale = w / 1080; // shows entire expanded Kerala world (+-540m)
     const toX = (wx: number) => w / 2 + wx * scale;
     const toY = (wz: number) => h / 2 + wz * scale;
 
@@ -84,38 +94,60 @@ export const Hud: React.FC<HudProps> = ({
     ctx.fillStyle = '#1b5f6e';
     ctx.fillRect(toX(RIVER_CENTER_X - 17), 0, 34 * scale, h);
 
-    // Cochin Intl Airport apron & runway (NE)
+    // Huge Cochin Intl Airport apron, main runway & parallel taxiway (NE)
     ctx.fillStyle = '#334155';
-    ctx.fillRect(toX(282), toY(-266), 184 * scale, 144 * scale);
+    ctx.fillRect(toX(278), toY(-322), 236 * scale, 202 * scale);
     ctx.fillStyle = '#e2e8f0';
-    ctx.fillRect(toX(292), toY(-251), 164 * scale, 6 * scale);
+    ctx.fillRect(toX(292), toY(-286), 208 * scale, 8 * scale);
+    ctx.fillStyle = '#94a3b8';
+    ctx.fillRect(toX(302), toY(-248), 186 * scale, 4 * scale);
+
+    // Kaloor International Stadium bowl (SE)
+    ctx.fillStyle = '#2d7a36';
+    ctx.strokeStyle = '#cbd5e1';
+    ctx.lineWidth = 1.4;
+    ctx.beginPath();
+    ctx.arc(toX(196), toY(262), 46 * scale, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+
+    // Non-tarred mud / laterite adventure roads (amber-brown dashed)
+    ctx.save();
+    ctx.strokeStyle = '#b45309';
+    ctx.lineWidth = 2.0;
+    ctx.setLineDash([3, 2]);
+    ctx.beginPath();
+    ctx.moveTo(toX(-292), toY(-180));
+    ctx.lineTo(toX(-292), toY(118));
+    ctx.moveTo(toX(-296), toY(-180));
+    ctx.lineTo(toX(-178), toY(-180));
+    ctx.moveTo(toX(0), toY(310));
+    ctx.lineTo(toX(312), toY(310));
+    ctx.moveTo(toX(310), toY(178));
+    ctx.lineTo(toX(310), toY(312));
+    ctx.stroke();
+    ctx.restore();
 
     // Road network
     ctx.strokeStyle = '#64748b';
-    ctx.lineWidth = 2.6;
+    ctx.lineWidth = 2.5;
     ctx.beginPath();
-    // Main NH (extended south to Pala Village)
     ctx.moveTo(toX(0), toY(-235));
     ctx.lineTo(toX(0), toY(365));
-    // Town Ave (extended east to Kumarakom)
     ctx.moveTo(toX(-220), toY(0));
     ctx.lineTo(toX(320), toY(0));
-    // North Ring + Airport Expressway
     ctx.moveTo(toX(-RING_COORD), toY(-RING_COORD));
     ctx.lineTo(toX(300), toY(-RING_COORD));
-    // South Ring + East Village link
     ctx.moveTo(toX(-RING_COORD), toY(RING_COORD));
     ctx.lineTo(toX(320), toY(RING_COORD));
-    // Kumarakom link
     ctx.moveTo(toX(310), toY(0));
     ctx.lineTo(toX(310), toY(180));
-    // Idukki spice village spur
-    ctx.moveTo(toX(-290), toY(115));
+    ctx.moveTo(toX(-292), toY(115));
     ctx.lineTo(toX(-180), toY(115));
     ctx.stroke();
 
     // Ring vertical roads
-    ctx.lineWidth = 2;
+    ctx.lineWidth = 1.9;
     ctx.beginPath();
     ctx.moveTo(toX(-RING_COORD), toY(-RING_COORD));
     ctx.lineTo(toX(-RING_COORD), toY(RING_COORD));
@@ -123,9 +155,14 @@ export const Hud: React.FC<HudProps> = ({
     ctx.lineTo(toX(RING_COORD), toY(RING_COORD));
     ctx.stroke();
 
+    // Tunnels (dark gray blocks)
+    ctx.fillStyle = '#0f172a';
+    ctx.fillRect(toX(218), toY(-184), 28 * scale, 8 * scale);
+    ctx.fillRect(toX(-296), toY(-46), 8 * scale, 30 * scale);
+
     // Winding Sabarimala Churam mountain road (amber highlight!)
     ctx.strokeStyle = '#eab308';
-    ctx.lineWidth = 2.2;
+    ctx.lineWidth = 2.1;
     ctx.beginPath();
     CHURAM_SAMPLES.forEach((pt, idx) => {
       if (idx === 0) ctx.moveTo(toX(pt.x), toY(pt.z));
@@ -133,10 +170,32 @@ export const Hud: React.FC<HudProps> = ({
     });
     ctx.stroke();
 
-    // Shops (amber dots)
+    // Toll Gate bar
+    ctx.fillStyle = '#facc15';
+    ctx.fillRect(toX(TOLL_GATE_POS.x) - 1.5, toY(TOLL_GATE_POS.z) - 3, 3, 6);
+
+    // Churam accident marker
+    ctx.fillStyle = '#ef4444';
+    ctx.beginPath();
+    ctx.arc(toX(CHURAM_ACCIDENT_POS.x), toY(CHURAM_ACCIDENT_POS.z), 2.5, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Drive-in Fuel Bays (orange squares)
+    ctx.fillStyle = '#f97316';
+    for (const fb of FUEL_BAYS) {
+      ctx.fillRect(toX(fb.x) - 2, toY(fb.z) - 2, 4, 4);
+    }
+
+    // Mosque (emerald) & Church (sky)
+    ctx.fillStyle = '#10b981';
+    ctx.fillRect(toX(62) - 2, toY(-96) - 2, 4, 4);
+    ctx.fillStyle = '#38bdf8';
+    ctx.fillRect(toX(-62) - 2, toY(118) - 2, 4, 4);
+
+    // Shops (small amber dots)
     ctx.fillStyle = '#f59e0b';
     for (const s of SHOPS) {
-      ctx.fillRect(toX(s.x) - 1, toY(s.z) - 1, 2, 2);
+      ctx.fillRect(toX(s.x) - 0.9, toY(s.z) - 0.9, 1.8, 1.8);
     }
 
     // Hospitals (red cross markers)
@@ -151,14 +210,14 @@ export const Hud: React.FC<HudProps> = ({
       const isNext = st.id === hud.minimap.nextStopId;
       ctx.fillStyle = isNext ? '#38bdf8' : '#94a3b8';
       ctx.beginPath();
-      ctx.arc(toX(st.x), toY(st.z), isNext ? 3 : 1.7, 0, Math.PI * 2);
+      ctx.arc(toX(st.x), toY(st.z), isNext ? 2.8 : 1.5, 0, Math.PI * 2);
       ctx.fill();
     }
 
     // Traffic dots
     ctx.fillStyle = 'rgba(248,250,252,0.55)';
     for (const tv of hud.minimap.traffic) {
-      ctx.fillRect(toX(tv.x) - 0.8, toY(tv.z) - 0.8, 1.6, 1.6);
+      ctx.fillRect(toX(tv.x) - 0.7, toY(tv.z) - 0.7, 1.4, 1.4);
     }
 
     // Player bus directional arrow
@@ -337,6 +396,21 @@ export const Hud: React.FC<HudProps> = ({
             Town Speed Limit 60 km/h — Slow Down
           </div>
         )}
+        {hud.accidentWarning && (
+          <div className="bg-red-900/92 border border-orange-400/60 text-amber-50 px-4 py-1.5 rounded-lg text-xs sm:text-sm font-semibold">
+            Churam Accident Ahead — Slow Down &amp; Keep Left
+          </div>
+        )}
+        {hud.nearTollName && (
+          <div className="bg-sky-950/92 border border-amber-400/50 text-amber-100 px-3.5 py-1 rounded-md text-xs font-medium">
+            {hud.nearTollName} · Barrier Auto-Lifts (₹50)
+          </div>
+        )}
+        {hud.onDirtRoad && !hud.accidentWarning && (
+          <div className="bg-amber-950/88 border border-amber-600/50 text-amber-200 px-3 py-1 rounded-md text-xs">
+            Unpaved Mud Road — Rough Surface
+          </div>
+        )}
         {hud.insideShopName && hud.playerMode === 'walking' && (
           <div className="bg-[#0c1218]/88 border border-amber-400/40 text-amber-200 px-3 py-1 rounded-md text-xs">
             Inside {hud.insideShopName}
@@ -362,8 +436,28 @@ export const Hud: React.FC<HudProps> = ({
         ))}
       </div>
 
-      {/* CONTEXTUAL WALK / SHOP ACTION PROMPTS */}
+      {/* CONTEXTUAL WALK / DRIVE-IN REFUEL / SHOP ACTION PROMPTS */}
       <div className="flex flex-col items-center gap-2 mb-1.5">
+        {hud.nearFuelBay && hud.playerMode === 'driving' && (
+          <div className="pointer-events-auto flex items-center gap-1.5 bg-[#0c1218]/92 border border-amber-400/50 rounded-xl px-3 py-2 text-xs">
+            <Fuel className="w-4 h-4 text-amber-400 shrink-0" />
+            <span className="text-slate-100 font-semibold hidden sm:inline mr-1">
+              {hud.nearFuelBay.name}
+            </span>
+            <button
+              onClick={() => engine?.quickRefuel(false)}
+              className="touch-control bg-amber-500/25 hover:bg-amber-500/40 border border-amber-400/50 text-amber-200 font-semibold px-2.5 py-1.5 rounded-lg cursor-pointer whitespace-nowrap"
+            >
+              +25% ₹220
+            </button>
+            <button
+              onClick={() => engine?.quickRefuel(true)}
+              className="touch-control bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold px-2.5 py-1.5 rounded-lg cursor-pointer whitespace-nowrap"
+            >
+              Full ₹580
+            </button>
+          </div>
+        )}
         {hud.nearShopCounter && hud.playerMode === 'walking' && (
           <button
             onClick={onOpenShop}

@@ -37,14 +37,18 @@ import { createHumanFigure, PlayerCharacter } from './character';
 import { PassengerSystem } from './passengers';
 import { WeatherState, WeatherSystem } from './weather';
 import {
+  CHURAM_ACCIDENT_POS,
+  FUEL_BAYS,
   getRoadInfo,
   getSignalState,
   getZoneNameAt,
   groundHeightAt,
   isInHighAltitudeSnowZone,
+  isOnDirtRoad,
   roadSurfaceHeightAt,
   SHOPS,
   testCircleVsColliders,
+  TOLL_GATE_POS,
 } from './worldData';
 
 const GEAR_RATIOS: Record<string, { maxKmh: number; accelForce: number; dir: number }> = {
@@ -76,6 +80,7 @@ const _camTarget = new THREE.Vector3();
 const _camPos = new THREE.Vector3();
 const _localOffset = new THREE.Vector3();
 const _doorWorld = new THREE.Vector3();
+const _animDummy = new THREE.Object3D();
 
 export class RidestarEngine {
   private readonly container: HTMLElement;
@@ -177,6 +182,12 @@ export class RidestarEngine {
   private wrongSideWarning = false;
   private overspeedWarning = false;
   private redLightWarning = false;
+  private accidentWarning = false;
+  private onDirtRoad = false;
+  private nearFuelBay: { id: string; name: string } | null = null;
+  private nearTollName: string | null = null;
+  private tollChargedThisPass = false;
+  private lastFov = 58;
   private prevBusZ = 56;
   private prevBusX = -3.8;
 
@@ -281,24 +292,9 @@ export class RidestarEngine {
   }
 
   private initThree(): void {
-    // Detect software WebGL via GPU renderer string
-    this.isSoftwareGl = (() => {
-      try {
-        const probe = document.createElement('canvas');
-        const gl = probe.getContext('webgl2') || probe.getContext('webgl');
-        if (!gl) return true;
-        const ext = gl.getExtension('WEBGL_debug_renderer_info');
-        const param = ext ? ext.UNMASKED_RENDERER_WEBGL : gl.RENDERER;
-        const gpu = String(gl.getParameter(param) || '');
-        gl.getExtension('WEBGL_lose_context')?.loseContext();
-        return /SwiftShader|llvmpipe|softpipe|Software|Basic Render/i.test(gpu);
-      } catch {
-        return true;
-      }
-    })();
-
     const width = Math.max(1, this.container.clientWidth || window.innerWidth);
     const height = Math.max(1, this.container.clientHeight || window.innerHeight);
+    const isTouch = typeof window !== 'undefined' && window.matchMedia('(pointer: coarse)').matches;
 
     this.scene = new THREE.Scene();
     this.scene.background = new THREE.Color(0x86c5eb);
@@ -307,16 +303,39 @@ export class RidestarEngine {
     this.camera = new THREE.PerspectiveCamera(58, width / height, 0.15, 1080);
     this.camera.position.copy(this.currentCamPos);
 
-    this.renderer = new THREE.WebGLRenderer({
-      antialias: !this.isSoftwareGl,
-      powerPreference: 'high-performance',
-    });
+    try {
+      this.renderer = new THREE.WebGLRenderer({
+        antialias: !isTouch,
+        powerPreference: 'default',
+        failIfMajorPerformanceCaveat: false,
+      });
+    } catch {
+      this.renderer = new THREE.WebGLRenderer({
+        antialias: false,
+        failIfMajorPerformanceCaveat: false,
+      });
+    }
+
+    // Detect software WebGL directly from the active renderer context (avoids extra context limits)
+    this.isSoftwareGl = (() => {
+      try {
+        const gl = this.renderer.getContext();
+        const ext = gl.getExtension('WEBGL_debug_renderer_info');
+        const param = ext ? ext.UNMASKED_RENDERER_WEBGL : gl.RENDERER;
+        const gpu = String(gl.getParameter(param) || '');
+        return /SwiftShader|llvmpipe|softpipe|Software|Basic Render/i.test(gpu);
+      } catch {
+        return false;
+      }
+    })();
+
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.08;
-    this.renderer.setPixelRatio(this.isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, 2));
+    const dprCap = isTouch ? 1.15 : 1.5;
+    this.renderer.setPixelRatio(this.isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, dprCap));
     this.renderer.setSize(width, height);
-    this.renderer.shadowMap.enabled = !this.isSoftwareGl;
+    this.renderer.shadowMap.enabled = !this.isSoftwareGl && !isTouch;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 
     this.container.innerHTML = '';
@@ -494,7 +513,7 @@ export class RidestarEngine {
     this.renderer.render(this.scene, this.camera);
 
     this.hudEmitAccum += dt;
-    if (this.hudEmitAccum >= 0.08) {
+    if (this.hudEmitAccum >= 0.14) {
       this.hudEmitAccum = 0;
       this.emitHud();
     }
@@ -519,6 +538,105 @@ export class RidestarEngine {
       b.rotation.y += dt * 1.8;
       b.position.y = 1.55 + Math.sin(this.simTimeSec * 3.0 + idx) * 0.14;
     });
+
+    // 1B. Live World Animations: Flying Plane, Toll Gate, Concert, School Kids, Accident Beacon
+    const planeAng = this.simTimeSec * 0.14;
+    const pX = 396 + Math.cos(planeAng) * 145;
+    const pZ = -245 + Math.sin(planeAng) * 95;
+    this.world.flyingPlane.position.set(pX, 62 + Math.sin(this.simTimeSec * 0.5) * 4, pZ);
+    this.world.flyingPlane.rotation.y = Math.atan2(
+      -Math.cos(planeAng) * 95,
+      -Math.sin(planeAng) * 145
+    );
+    this.world.flyingPlane.rotation.z = -0.14;
+
+    // Accident scene flashing ambulance beacon
+    const accFlash = Math.floor(this.simTimeSec * 6) % 2 === 0;
+    this.world.accidentBeaconRed.emissiveIntensity = accFlash ? 3.2 : 0.15;
+    this.world.accidentBeaconBlue.emissiveIntensity = accFlash ? 0.15 : 3.2;
+
+    // Sweeping Kaloor Stadium concert spotlight beams
+    this.world.concertSpotlights.forEach((beam, idx) => {
+      beam.rotation.x = Math.sin(this.simTimeSec * 1.1 + idx * 1.7) * 0.35 + 0.25;
+      beam.rotation.z = Math.cos(this.simTimeSec * 0.9 + idx * 2.1) * 0.42;
+    });
+
+    // Distance-gated instanced crowd & school kids updates (ultra-smooth mobile FPS!)
+    const activeX = this.playerMode === 'driving' ? this.busX : this.charX;
+    const activeZ = this.playerMode === 'driving' ? this.busZ : this.charZ;
+    if (Math.hypot(activeX - 196, activeZ - 262) < 175) {
+      const cData = this.world.concertCrowdData;
+      for (let i = 0; i < cData.length; i++) {
+        const ag = cData[i];
+        const hop = Math.abs(Math.sin(this.simTimeSec * ag.speed + ag.phase)) * 0.28;
+        _animDummy.position.set(ag.baseX, ag.baseY + hop, ag.baseZ);
+        _animDummy.rotation.set(0, 0, Math.sin(this.simTimeSec * 3.2 + ag.phase) * 0.08);
+        _animDummy.scale.set(1, 1, 1);
+        _animDummy.updateMatrix();
+        this.world.concertCrowdInst.setMatrixAt(i, _animDummy.matrix);
+      }
+      this.world.concertCrowdInst.instanceMatrix.needsUpdate = true;
+    }
+
+    if (Math.hypot(activeX + 48, activeZ + 52) < 110) {
+      const kData = this.world.schoolKidsData;
+      for (let i = 0; i < kData.length; i++) {
+        const ag = kData[i];
+        const ang = this.simTimeSec * ag.speed * 0.65 + ag.phase;
+        const hop = Math.abs(Math.sin(this.simTimeSec * 4.5 + ag.phase)) * 0.14;
+        _animDummy.position.set(
+          ag.baseX + Math.cos(ang) * ag.radius,
+          ag.baseY + hop,
+          ag.baseZ + Math.sin(ang) * ag.radius
+        );
+        _animDummy.rotation.set(0, -ang, 0);
+        _animDummy.scale.set(1, 1, 1);
+        _animDummy.updateMatrix();
+        this.world.schoolKidsInst.setMatrixAt(i, _animDummy.matrix);
+      }
+      this.world.schoolKidsInst.instanceMatrix.needsUpdate = true;
+    }
+
+    // Sabarimala Pamba Toll Plaza auto-lift boom barrier + ₹50 FASTag fee once per pass
+    const tollDist = Math.hypot(this.busX - TOLL_GATE_POS.x, this.busZ - TOLL_GATE_POS.z);
+    const targetBarrierRot = tollDist < 22 ? -Math.PI * 0.45 : 0;
+    this.world.tollBarrierPivot.rotation.x = THREE.MathUtils.damp(
+      this.world.tollBarrierPivot.rotation.x,
+      targetBarrierRot,
+      4.5,
+      dt
+    );
+    this.nearTollName = tollDist < 26 ? TOLL_GATE_POS.name : null;
+    if (this.started && this.playerMode === 'driving') {
+      if (tollDist < 10 && !this.tollChargedThisPass) {
+        this.tollChargedThisPass = true;
+        if (this.saveData.money >= TOLL_GATE_POS.fee) {
+          this.saveData.money -= TOLL_GATE_POS.fee;
+          this.audio.playFareChime();
+          this.pushToast(
+            'Toll Paid — FASTag',
+            `₹${TOLL_GATE_POS.fee} paid at ${TOLL_GATE_POS.name}. Safe climb!`,
+            'info'
+          );
+          persistSaveData(this.saveData);
+        } else {
+          this.pushToast('Toll Gate Open', 'Low balance — safe journey up Sabarimala!', 'warning');
+        }
+      } else if (tollDist > 24) {
+        this.tollChargedThisPass = false;
+      }
+    }
+
+    // Check drive-in petrol station bays & Churam accident warning
+    this.nearFuelBay = null;
+    for (const bay of FUEL_BAYS) {
+      if (Math.hypot(this.busX - bay.x, this.busZ - bay.z) < bay.radius) {
+        this.nearFuelBay = { id: bay.id, name: bay.name };
+        break;
+      }
+    }
+    this.accidentWarning =
+      Math.hypot(this.busX - CHURAM_ACCIDENT_POS.x, this.busZ - CHURAM_ACCIDENT_POS.z) < 38;
 
     // 2. Update Kochi Junction Traffic Light Lenses
     const sigNS = getSignalState(this.simTimeSec, 'ns');
@@ -797,7 +915,7 @@ export class RidestarEngine {
       this.saveData.busFuel = Math.max(0, this.saveData.busFuel - dt * (0.14 + throttle * 0.22));
       if (this.saveData.busFuel <= 0.05) {
         this.engineOn = false;
-        this.pushToast('Out of Diesel', 'Visit Bharat Fuels Station to refuel.', 'warning');
+        this.pushToast('Out of Diesel', 'Drive into Bharat Fuels or Pamba Highway Fuels to refuel.', 'warning');
       }
     } else {
       this.brakeHoldAtStopSec = 0;
@@ -860,8 +978,8 @@ export class RidestarEngine {
     const nextX = this.busX + fwdX * this.busSpeedMs * dt;
     const nextZ = this.busZ + fwdZ * this.busSpeedMs * dt;
 
-    // World boundary guard (expanded for Airport, Pala Village & Sabarimala Churam)
-    const maxBound = 472;
+    // World boundary guard (expanded for huge Airport, Pala Village, Mud Trails & Sabarimala Churam)
+    const maxBound = 515;
     this.busX = THREE.MathUtils.clamp(nextX, -maxBound, maxBound);
     this.busZ = THREE.MathUtils.clamp(nextZ, -maxBound, maxBound);
 
@@ -903,14 +1021,23 @@ export class RidestarEngine {
     // Odometer tracking
     this.saveData.distanceKm += Math.abs(this.busSpeedMs * dt) / 1000;
 
-    // Wheel spin & suspension + terrain slope pitch/roll
+    // Wheel spin & suspension + terrain slope pitch/roll + subtle dirt-road rumble
+    this.onDirtRoad = isOnDirtRoad(this.busX, this.busZ);
+    const dirtBounce =
+      this.onDirtRoad && Math.abs(this.busSpeedMs) > 1.0
+        ? Math.sin(this.simTimeSec * 16) * Math.min(0.022, Math.abs(this.busSpeedMs) * 0.0022)
+        : 0;
+    const dirtRoll =
+      this.onDirtRoad && Math.abs(this.busSpeedMs) > 1.0
+        ? Math.cos(this.simTimeSec * 12) * Math.min(0.018, Math.abs(this.busSpeedMs) * 0.0018)
+        : 0;
     this.wheelSpinRad += (this.busSpeedMs * dt) / 0.52;
     const longAccel = (this.busSpeedMs - prevSpeed) / dt;
     const accelPitch = THREE.MathUtils.clamp(longAccel * 0.012, -0.055, 0.055);
-    const targetPitch = THREE.MathUtils.clamp(slopeAngle + accelPitch, -0.26, 0.26);
+    const targetPitch = THREE.MathUtils.clamp(slopeAngle + accelPitch + dirtBounce, -0.26, 0.26);
     this.suspPitch = THREE.MathUtils.damp(this.suspPitch, targetPitch, 6.5, dt);
     const latRoll = this.steerAngle * Math.min(1, Math.abs(this.busSpeedMs) / 14) * 0.045;
-    this.suspRoll = THREE.MathUtils.damp(this.suspRoll, -latRoll, 6.0, dt);
+    this.suspRoll = THREE.MathUtils.damp(this.suspRoll, -latRoll + dirtRoll, 6.0, dt);
   }
 
   private updateWalking(
@@ -931,8 +1058,8 @@ export class RidestarEngine {
     if (Math.abs(moveFwd) > 0.05) {
       const dx = -Math.sin(this.charYaw) * moveFwd * speed * dt;
       const dz = -Math.cos(this.charYaw) * moveFwd * speed * dt;
-      let nx = THREE.MathUtils.clamp(this.charX + dx, -465, 465);
-      let nz = THREE.MathUtils.clamp(this.charZ + dz, -465, 465);
+      let nx = THREE.MathUtils.clamp(this.charX + dx, -505, 505);
+      let nz = THREE.MathUtils.clamp(this.charZ + dz, -505, 505);
 
       // Collide against solid building walls (open shop doorways remain walkable!)
       const wallHit = testCircleVsColliders(nx, nz, 0.42, this.world.colliders);
@@ -1071,10 +1198,13 @@ export class RidestarEngine {
   }
 
   private updateCamera(dt: number, speedKmh: number): void {
-    // Dynamic subtle FOV speed cue
+    // Dynamic subtle FOV speed cue (update projection matrix ONLY when delta is meaningful!)
     const targetFov = this.playerMode === 'driving' ? 56 + Math.min(9, Math.abs(speedKmh) * 0.1) : 60;
     this.camera.fov = THREE.MathUtils.damp(this.camera.fov, targetFov, 4, dt);
-    this.camera.updateProjectionMatrix();
+    if (Math.abs(this.camera.fov - this.lastFov) > 0.08) {
+      this.lastFov = this.camera.fov;
+      this.camera.updateProjectionMatrix();
+    }
 
     if (!this.started) {
       // Hero scenic cinematic shot on title screen showing Kerala bus, road & palms!
@@ -1184,7 +1314,7 @@ export class RidestarEngine {
   public toggleEngine(): void {
     this.audio.unlock();
     if (!this.engineOn && this.saveData.busFuel <= 0.1) {
-      this.pushToast('No Diesel', 'Refuel at Bharat Fuels Station.', 'warning');
+      this.pushToast('No Diesel', 'Drive into Bharat Fuels or Pamba Highway Fuels to refuel.', 'warning');
       return;
     }
     this.engineOn = !this.engineOn;
@@ -1341,6 +1471,25 @@ export class RidestarEngine {
     return true;
   }
 
+  public quickRefuel(full: boolean): boolean {
+    const cost = full ? 580 : 220;
+    if (this.saveData.money < cost) {
+      this.pushToast('Insufficient Funds', `Need ₹${cost} to refuel.`, 'warning');
+      return false;
+    }
+    this.saveData.money -= cost;
+    this.saveData.busFuel = full ? 100 : Math.min(100, this.saveData.busFuel + 25);
+    this.audio.playFareChime();
+    this.pushToast(
+      'Diesel Refilled',
+      `Tank now at ${Math.round(this.saveData.busFuel)}% (-₹${cost}).`,
+      'reward'
+    );
+    persistSaveData(this.saveData);
+    this.emitHud();
+    return true;
+  }
+
   public applyCustomization(custom: BusCustomization): void {
     this.saveData.customization = { ...custom };
     this.bus.applyLivery(this.saveData.customization);
@@ -1359,16 +1508,24 @@ export class RidestarEngine {
   }
 
   private applyGraphicsQuality(q: GraphicsQuality): void {
-    const baseRatio = this.isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, 2);
+    const isTouch = typeof window !== 'undefined' && window.matchMedia('(pointer: coarse)').matches;
+    const baseRatio = this.isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, 1.75);
     if (q === 'low') {
-      this.renderer.setPixelRatio(Math.min(1, baseRatio));
+      this.renderer.setPixelRatio(Math.min(0.85, baseRatio));
       this.sunLight.castShadow = false;
+      this.renderer.shadowMap.enabled = false;
     } else if (q === 'medium') {
-      this.renderer.setPixelRatio(Math.min(1.25, baseRatio));
-      this.sunLight.castShadow = !this.isSoftwareGl;
+      this.renderer.setPixelRatio(Math.min(1.15, baseRatio));
+      this.sunLight.castShadow = !this.isSoftwareGl && !isTouch;
+      this.renderer.shadowMap.enabled = this.sunLight.castShadow;
+    } else if (q === 'high') {
+      this.renderer.setPixelRatio(Math.min(isTouch ? 1.25 : 1.45, baseRatio));
+      this.sunLight.castShadow = !this.isSoftwareGl && !isTouch;
+      this.renderer.shadowMap.enabled = this.sunLight.castShadow;
     } else {
       this.renderer.setPixelRatio(baseRatio);
       this.sunLight.castShadow = !this.isSoftwareGl;
+      this.renderer.shadowMap.enabled = !this.isSoftwareGl;
     }
   }
 
@@ -1601,6 +1758,10 @@ export class RidestarEngine {
       wrongSideWarning: this.wrongSideWarning,
       overspeedWarning: this.overspeedWarning,
       redLightWarning: this.redLightWarning,
+      accidentWarning: this.accidentWarning,
+      onDirtRoad: this.onDirtRoad,
+      nearFuelBay: this.nearFuelBay,
+      nearTollName: this.nearTollName,
       trafficLightState: nearJunction ? (facingNS ? sigNS : sigEW) : null,
       steeringAngle: this.steerAngle,
       fps: this.currentFps,

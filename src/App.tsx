@@ -52,6 +52,10 @@ const INITIAL_HUD: HudSnapshot = {
   wrongSideWarning: false,
   overspeedWarning: false,
   redLightWarning: false,
+  accidentWarning: false,
+  onDirtRoad: false,
+  nearFuelBay: null,
+  nearTollName: null,
   trafficLightState: null,
   steeringAngle: 0,
   fps: 60,
@@ -185,7 +189,9 @@ function RidestarApp() {
             </h1>
             <p className="text-sm text-slate-300 leading-relaxed">{fatalError}</p>
             <p className="text-xs text-slate-400">
-              Make sure WebGL hardware acceleration is enabled in your browser settings and reload the page.
+              {/webgl|context/i.test(fatalError)
+                ? 'Make sure WebGL hardware acceleration is enabled in your browser settings and reload the page.'
+                : 'Try reloading the page. If this keeps happening, clear cached site data and reload.'}
             </p>
             <button
               onClick={() => window.location.reload()}

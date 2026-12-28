@@ -236,6 +236,10 @@ export interface HudSnapshot {
   wrongSideWarning: boolean;
   overspeedWarning: boolean;
   redLightWarning: boolean;
+  accidentWarning: boolean;
+  onDirtRoad: boolean;
+  nearFuelBay: { id: string; name: string } | null;
+  nearTollName: string | null;
   trafficLightState: 'green' | 'amber' | 'red' | null;
   steeringAngle: number; // -1..1
   fps: number;
