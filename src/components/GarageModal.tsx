@@ -472,7 +472,7 @@ export const GarageModal: React.FC<GarageModalProps> = ({
                         ...activeEditMod,
                         scale: parseFloat(e.target.value),
                         autoFitted: true,
-                        autoFitVersion: 2,
+                        autoFitVersion: 3,
                       })
                     }
                     className="rs-range w-full"
@@ -493,7 +493,7 @@ export const GarageModal: React.FC<GarageModalProps> = ({
                             ...activeEditMod,
                             rotationYDeg: deg,
                             autoFitted: true,
-                            autoFitVersion: 2,
+                            autoFitVersion: 3,
                           })
                         }
                         className={`py-1.5 rounded-md border text-[11px] font-mono font-semibold cursor-pointer transition-colors ${
@@ -517,7 +517,7 @@ export const GarageModal: React.FC<GarageModalProps> = ({
                         ...activeEditMod,
                         rotationYDeg: parseInt(e.target.value, 10),
                         autoFitted: true,
-                        autoFitVersion: 2,
+                        autoFitVersion: 3,
                       })
                     }
                     className="rs-range w-full"

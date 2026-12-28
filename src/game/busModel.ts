@@ -891,8 +891,8 @@ export function createKeralaBusRig(
       const autoScale = 10.6 / horizontalMax;
       const shouldAutoFit = !config.autoFitted;
       const baseScale = shouldAutoFit ? autoScale : config.scale;
-      // Default to 0 deg so buses stay aligned along the road; users can rotate in 90-deg steps in Garage.
-      const autoRotY = shouldAutoFit ? 0 : config.rotationYDeg;
+      // Standard glTF/GLB forward is +Z while RIDESTAR forward is -Z; default to 180° so front faces forward.
+      const autoRotY = shouldAutoFit ? 180 : config.rotationYDeg;
 
       // Wrap inside a centered pivot so rotation & user vertical offset always stay grounded flush at y = 0
       const centeredInner = new THREE.Group();
@@ -1136,7 +1136,8 @@ export function computeAutoFitModConfig(
 
   const longestHoriz = Math.max(size.x, size.z, 0.001);
   const scale = Number((10.6 / longestHoriz).toFixed(3));
-  const rotY = 0;
+  // Standard glTF/GLB forward is +Z while RIDESTAR drives along -Z -> flip 180° so front faces forward
+  const rotY = 180;
 
   const fittedW = size.x * scale;
   const fittedL = size.z * scale;
@@ -1171,6 +1172,6 @@ export function computeAutoFitModConfig(
     },
     showChassisWheels: false,
     autoFitted: true,
-    autoFitVersion: 2,
+    autoFitVersion: 3,
   };
 }

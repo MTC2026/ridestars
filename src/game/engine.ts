@@ -302,9 +302,9 @@ export class RidestarEngine {
 
     this.scene = new THREE.Scene();
     this.scene.background = new THREE.Color(0x86c5eb);
-    this.scene.fog = new THREE.FogExp2(0xb4daf0, 0.0032);
+    this.scene.fog = new THREE.FogExp2(0xb4daf0, 0.0019);
 
-    this.camera = new THREE.PerspectiveCamera(58, width / height, 0.15, 720);
+    this.camera = new THREE.PerspectiveCamera(58, width / height, 0.15, 1080);
     this.camera.position.copy(this.currentCamPos);
 
     this.renderer = new THREE.WebGLRenderer({
@@ -860,8 +860,8 @@ export class RidestarEngine {
     const nextX = this.busX + fwdX * this.busSpeedMs * dt;
     const nextZ = this.busZ + fwdZ * this.busSpeedMs * dt;
 
-    // World boundary guard
-    const maxBound = 248;
+    // World boundary guard (expanded for Airport, Pala Village & Sabarimala Churam)
+    const maxBound = 472;
     this.busX = THREE.MathUtils.clamp(nextX, -maxBound, maxBound);
     this.busZ = THREE.MathUtils.clamp(nextZ, -maxBound, maxBound);
 
@@ -884,22 +884,31 @@ export class RidestarEngine {
       }
     }
 
-    // Smooth elevation following roads & arched bridges
+    // Smooth elevation following roads, arched bridges & Sabarimala Churam slopes
     const surfY = roadSurfaceHeightAt(this.busX, this.busZ);
+    const frontY = roadSurfaceHeightAt(this.busX + fwdX * 3.8, this.busZ + fwdZ * 3.8);
+    const rearY = roadSurfaceHeightAt(this.busX - fwdX * 3.8, this.busZ - fwdZ * 3.8);
+    const slopeAngle = Math.atan2(frontY - rearY, 7.6);
     this.busY = THREE.MathUtils.damp(this.busY, surfY, 12, dt);
+
+    // Subtle realistic gravity effect on steep Churam mountain slopes
+    if (Math.abs(slopeAngle) > 0.015 && Math.abs(this.busSpeedMs) > 0.1 && !this.handbrake) {
+      this.busSpeedMs = THREE.MathUtils.clamp(
+        this.busSpeedMs - Math.sin(slopeAngle) * 2.1 * dt,
+        -6.5,
+        27
+      );
+    }
 
     // Odometer tracking
     this.saveData.distanceKm += Math.abs(this.busSpeedMs * dt) / 1000;
 
-    // Wheel spin & suspension pitch/roll
+    // Wheel spin & suspension + terrain slope pitch/roll
     this.wheelSpinRad += (this.busSpeedMs * dt) / 0.52;
     const longAccel = (this.busSpeedMs - prevSpeed) / dt;
-    this.suspPitch = THREE.MathUtils.damp(
-      this.suspPitch,
-      THREE.MathUtils.clamp(longAccel * 0.012, -0.055, 0.055),
-      6.5,
-      dt
-    );
+    const accelPitch = THREE.MathUtils.clamp(longAccel * 0.012, -0.055, 0.055);
+    const targetPitch = THREE.MathUtils.clamp(slopeAngle + accelPitch, -0.26, 0.26);
+    this.suspPitch = THREE.MathUtils.damp(this.suspPitch, targetPitch, 6.5, dt);
     const latRoll = this.steerAngle * Math.min(1, Math.abs(this.busSpeedMs) / 14) * 0.045;
     this.suspRoll = THREE.MathUtils.damp(this.suspRoll, -latRoll, 6.0, dt);
   }
@@ -922,8 +931,8 @@ export class RidestarEngine {
     if (Math.abs(moveFwd) > 0.05) {
       const dx = -Math.sin(this.charYaw) * moveFwd * speed * dt;
       const dz = -Math.cos(this.charYaw) * moveFwd * speed * dt;
-      let nx = THREE.MathUtils.clamp(this.charX + dx, -245, 245);
-      let nz = THREE.MathUtils.clamp(this.charZ + dz, -245, 245);
+      let nx = THREE.MathUtils.clamp(this.charX + dx, -465, 465);
+      let nz = THREE.MathUtils.clamp(this.charZ + dz, -465, 465);
 
       // Collide against solid building walls (open shop doorways remain walkable!)
       const wallHit = testCircleVsColliders(nx, nz, 0.42, this.world.colliders);
@@ -1488,12 +1497,12 @@ export class RidestarEngine {
     }
     try {
       const modGroup = await parseModArrayBuffer(buffer, cfg.fileFormat);
-      // Upgrade previously saved raw-scale or auto-rotated v1 mods cleanly!
+      // Upgrade previously saved mods to v3 (180° front-forward orientation for standard glTF/GLB!)
       const effectiveCfg =
-        cfg.autoFitted && cfg.autoFitVersion === 2
+        cfg.autoFitted && cfg.autoFitVersion === 3
           ? cfg
           : computeAutoFitModConfig(cfg, modGroup);
-      if (!cfg.autoFitted || cfg.autoFitVersion !== 2) {
+      if (!cfg.autoFitted || cfg.autoFitVersion !== 3) {
         const idx = this.modConfigs.findIndex((m) => m.id === cfg.id);
         if (idx >= 0) this.modConfigs[idx] = effectiveCfg;
         persistModConfigs(this.modConfigs);

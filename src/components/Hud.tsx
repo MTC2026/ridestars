@@ -18,7 +18,7 @@ import {
 } from 'lucide-react';
 import { ControlMode, HudSnapshot } from '../game/types';
 import { RidestarEngine } from '../game/engine';
-import { BUS_STOPS, RING_COORD, RIVER_CENTER_X, SHOPS } from '../game/worldData';
+import { BUS_STOPS, CHURAM_SAMPLES, RING_COORD, RIVER_CENTER_X, SHOPS } from '../game/worldData';
 
 interface HudProps {
   hud: HudSnapshot;
@@ -60,7 +60,7 @@ export const Hud: React.FC<HudProps> = ({
 
     const w = canvas.width;
     const h = canvas.height;
-    const scale = w / 460; // shows +-230m
+    const scale = w / 960; // shows entire expanded Kerala world (+-480m)
     const toX = (wx: number) => w / 2 + wx * scale;
     const toY = (wz: number) => h / 2 + wz * scale;
 
@@ -68,41 +68,82 @@ export const Hud: React.FC<HudProps> = ({
     ctx.fillStyle = '#182b1f';
     ctx.fillRect(0, 0, w, h);
 
-    // Munnar high-range snow tint (NW corner)
+    // Munnar high-range snow tint (NW)
     ctx.fillStyle = 'rgba(220,235,248,0.22)';
     ctx.beginPath();
-    ctx.arc(toX(-200), toY(-200), 110 * scale, 0, Math.PI * 2);
+    ctx.arc(toX(-220), toY(-220), 115 * scale, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Sabarimala Western Ghats ridge (SW)
+    ctx.fillStyle = 'rgba(34,85,48,0.65)';
+    ctx.beginPath();
+    ctx.arc(toX(-380), toY(350), 155 * scale, 0, Math.PI * 2);
     ctx.fill();
 
     // River backwaters
     ctx.fillStyle = '#1b5f6e';
     ctx.fillRect(toX(RIVER_CENTER_X - 17), 0, 34 * scale, h);
 
+    // Cochin Intl Airport apron & runway (NE)
+    ctx.fillStyle = '#334155';
+    ctx.fillRect(toX(282), toY(-266), 184 * scale, 144 * scale);
+    ctx.fillStyle = '#e2e8f0';
+    ctx.fillRect(toX(292), toY(-251), 164 * scale, 6 * scale);
+
     // Road network
     ctx.strokeStyle = '#64748b';
-    ctx.lineWidth = 4;
+    ctx.lineWidth = 2.6;
     ctx.beginPath();
-    // Main NH
-    ctx.moveTo(toX(0), toY(-225));
-    ctx.lineTo(toX(0), toY(225));
-    // Town Ave
+    // Main NH (extended south to Pala Village)
+    ctx.moveTo(toX(0), toY(-235));
+    ctx.lineTo(toX(0), toY(365));
+    // Town Ave (extended east to Kumarakom)
     ctx.moveTo(toX(-220), toY(0));
-    ctx.lineTo(toX(220), toY(0));
+    ctx.lineTo(toX(320), toY(0));
+    // North Ring + Airport Expressway
+    ctx.moveTo(toX(-RING_COORD), toY(-RING_COORD));
+    ctx.lineTo(toX(300), toY(-RING_COORD));
+    // South Ring + East Village link
+    ctx.moveTo(toX(-RING_COORD), toY(RING_COORD));
+    ctx.lineTo(toX(320), toY(RING_COORD));
+    // Kumarakom link
+    ctx.moveTo(toX(310), toY(0));
+    ctx.lineTo(toX(310), toY(180));
+    // Idukki spice village spur
+    ctx.moveTo(toX(-290), toY(115));
+    ctx.lineTo(toX(-180), toY(115));
     ctx.stroke();
 
-    // Ring road
-    ctx.lineWidth = 3;
-    ctx.strokeRect(
-      toX(-RING_COORD),
-      toY(-RING_COORD),
-      RING_COORD * 2 * scale,
-      RING_COORD * 2 * scale
-    );
+    // Ring vertical roads
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(toX(-RING_COORD), toY(-RING_COORD));
+    ctx.lineTo(toX(-RING_COORD), toY(RING_COORD));
+    ctx.moveTo(toX(RING_COORD), toY(-RING_COORD));
+    ctx.lineTo(toX(RING_COORD), toY(RING_COORD));
+    ctx.stroke();
+
+    // Winding Sabarimala Churam mountain road (amber highlight!)
+    ctx.strokeStyle = '#eab308';
+    ctx.lineWidth = 2.2;
+    ctx.beginPath();
+    CHURAM_SAMPLES.forEach((pt, idx) => {
+      if (idx === 0) ctx.moveTo(toX(pt.x), toY(pt.z));
+      else ctx.lineTo(toX(pt.x), toY(pt.z));
+    });
+    ctx.stroke();
 
     // Shops (amber dots)
     ctx.fillStyle = '#f59e0b';
     for (const s of SHOPS) {
-      ctx.fillRect(toX(s.x) - 1.5, toY(s.z) - 1.5, 3, 3);
+      ctx.fillRect(toX(s.x) - 1, toY(s.z) - 1, 2, 2);
+    }
+
+    // Hospitals (red cross markers)
+    ctx.fillStyle = '#ef4444';
+    for (const [hx, hz] of [[38, -62], [34, 256], [254, -148]]) {
+      ctx.fillRect(toX(hx) - 2, toY(hz) - 0.8, 4, 1.6);
+      ctx.fillRect(toX(hx) - 0.8, toY(hz) - 2, 1.6, 4);
     }
 
     // Bus stops (cyan circles)
@@ -110,14 +151,14 @@ export const Hud: React.FC<HudProps> = ({
       const isNext = st.id === hud.minimap.nextStopId;
       ctx.fillStyle = isNext ? '#38bdf8' : '#94a3b8';
       ctx.beginPath();
-      ctx.arc(toX(st.x), toY(st.z), isNext ? 3.5 : 2.2, 0, Math.PI * 2);
+      ctx.arc(toX(st.x), toY(st.z), isNext ? 3 : 1.7, 0, Math.PI * 2);
       ctx.fill();
     }
 
     // Traffic dots
     ctx.fillStyle = 'rgba(248,250,252,0.55)';
     for (const tv of hud.minimap.traffic) {
-      ctx.fillRect(toX(tv.x) - 1, toY(tv.z) - 1, 2, 2);
+      ctx.fillRect(toX(tv.x) - 0.8, toY(tv.z) - 0.8, 1.6, 1.6);
     }
 
     // Player bus directional arrow

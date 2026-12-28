@@ -3,8 +3,13 @@ import { ColliderBox, ShopDefinition } from './types';
 import { createSignTexture, ProceduralTexturePack } from './textures';
 import {
   BUS_STOPS,
+  CHURAM_HALF_WIDTH,
+  CHURAM_SAMPLES,
   groundHeightAt,
+  isInAirportZone,
   isInHighAltitudeSnowZone,
+  isInSabarimalaApron,
+  queryChuramRoad,
   RING_COORD,
   RIVER_CENTER_X,
   RIVER_HALF_WIDTH,
@@ -46,9 +51,9 @@ export function buildKeralaWorld(
   const shopBeaconMeshes: THREE.Mesh[] = [];
   const disposables: Array<{ dispose: () => void }> = [];
 
-  // ---------- 1. EXTENDED KERALA TERRAIN (No floating island void!) ----------
-  const terrainSize = 960;
-  const terrainSeg = isSoftwareGl ? 72 : 112;
+  // ---------- 1. EXTENDED KERALA TERRAIN (1360m × 1360m, No floating island void!) ----------
+  const terrainSize = 1360;
+  const terrainSeg = isSoftwareGl ? 84 : 132;
   const terrainGeo = new THREE.PlaneGeometry(terrainSize, terrainSize, terrainSeg, terrainSeg);
   terrainGeo.rotateX(-Math.PI / 2);
 
@@ -176,11 +181,11 @@ export function buildKeralaWorld(
     return mat;
   };
 
-  // Main 4-lane NH Highway (x = 0, z = -235..235)
-  const nhGeo = new THREE.PlaneGeometry(16, 470);
+  // Main 4-lane NH Highway (x = 0, extended south to z = 365 for Medical College & Pala Village)
+  const nhGeo = new THREE.PlaneGeometry(16, 600);
   nhGeo.rotateX(-Math.PI / 2);
-  const nhMesh = new THREE.Mesh(nhGeo, makeRoadMat(textures.roadHighway, 1, 24));
-  nhMesh.position.set(0, 0.05, 0);
+  const nhMesh = new THREE.Mesh(nhGeo, makeRoadMat(textures.roadHighway, 1, 32));
+  nhMesh.position.set(0, 0.05, 65);
   nhMesh.receiveShadow = true;
   group.add(nhMesh);
   disposables.push(nhGeo);
@@ -251,22 +256,327 @@ export function buildKeralaWorld(
     disposables.push(railMat);
   };
 
-  addEastWestRoad(0, -220, 220, 12); // Town Avenue
-  addEastWestRoad(-RING_COORD, -RING_COORD - 6, RING_COORD + 6, 12); // North Ring
-  addEastWestRoad(RING_COORD, -RING_COORD - 6, RING_COORD + 6, 12); // South Ring
+  addEastWestRoad(0, -220, 320, 12); // Town Avenue (extended East to Kumarakom village link)
+  addEastWestRoad(-RING_COORD, -RING_COORD - 6, 300, 12); // North Ring + Airport Expressway
+  addEastWestRoad(RING_COORD, -RING_COORD - 6, 320, 12); // South Ring + East Village Link
 
-  // North-South Ring East & West segments
-  const addNSRoad = (xCenter: number, zLen: number) => {
+  // West Idukki Spice Village Spur (z = 115, x: -292..-178)
+  const idukkiRoadTex = textures.roadMain.clone();
+  idukkiRoadTex.needsUpdate = true;
+  idukkiRoadTex.rotation = Math.PI / 2;
+  idukkiRoadTex.repeat.set(1, 6);
+  const idukkiRoadMat = new THREE.MeshStandardMaterial({
+    map: idukkiRoadTex,
+    roughnessMap: textures.roadRoughness,
+    roughness: 0.88,
+    metalness: 0.04,
+    polygonOffset: true,
+    polygonOffsetFactor: -1,
+    polygonOffsetUnits: -1,
+  });
+  roadMaterials.push(idukkiRoadMat);
+  const idukkiSpurGeo = new THREE.PlaneGeometry(114, 12);
+  idukkiSpurGeo.rotateX(-Math.PI / 2);
+  const idukkiSpurMesh = new THREE.Mesh(idukkiSpurGeo, idukkiRoadMat);
+  idukkiSpurMesh.position.set(-235, 0.055, 115);
+  idukkiSpurMesh.receiveShadow = true;
+  group.add(idukkiSpurMesh);
+  disposables.push(idukkiSpurGeo, idukkiRoadTex, idukkiRoadMat);
+
+  // North-South Ring East, West & Kumarakom Village Link
+  const addNSRoad = (xCenter: number, zLen: number, zCenter = 0) => {
     const geo = new THREE.PlaneGeometry(12, zLen);
     geo.rotateX(-Math.PI / 2);
     const mesh = new THREE.Mesh(geo, makeRoadMat(textures.roadMain, 1, zLen / 18));
-    mesh.position.set(xCenter, 0.05, 0);
+    mesh.position.set(xCenter, 0.05, zCenter);
     mesh.receiveShadow = true;
     group.add(mesh);
     disposables.push(geo);
   };
   addNSRoad(RING_COORD, RING_COORD * 2 + 12);
   addNSRoad(-RING_COORD, RING_COORD * 2 + 12);
+  addNSRoad(310, 192, 90); // Kumarakom Backwater Village Road
+
+  // ---------- 3B. SABARIMALA CHURAM (WINDING MOUNTAIN SLOPE GHAT ROAD) ----------
+  const churamPositions: number[] = [];
+  const churamUvs: number[] = [];
+  const churamIndices: number[] = [];
+  let accLen = 0;
+
+  for (let i = 0; i < CHURAM_SAMPLES.length; i++) {
+    const cur = CHURAM_SAMPLES[i];
+    const prev = CHURAM_SAMPLES[Math.max(0, i - 1)];
+    const next = CHURAM_SAMPLES[Math.min(CHURAM_SAMPLES.length - 1, i + 1)];
+    if (i > 0) {
+      accLen += Math.hypot(cur.x - prev.x, cur.z - prev.z);
+    }
+    let tx = next.x - prev.x;
+    let tz = next.z - prev.z;
+    const tLen = Math.hypot(tx, tz) || 1;
+    tx /= tLen;
+    tz /= tLen;
+    // Perpendicular right vector in XZ plane
+    const rx = -tz;
+    const rz = tx;
+    churamPositions.push(
+      cur.x - rx * CHURAM_HALF_WIDTH, cur.y + 0.09, cur.z - rz * CHURAM_HALF_WIDTH,
+      cur.x + rx * CHURAM_HALF_WIDTH, cur.y + 0.09, cur.z + rz * CHURAM_HALF_WIDTH
+    );
+    churamUvs.push(0, accLen / 16, 1, accLen / 16);
+    if (i < CHURAM_SAMPLES.length - 1) {
+      const b = i * 2;
+      churamIndices.push(b, b + 1, b + 2, b + 1, b + 3, b + 2);
+    }
+  }
+  const churamGeo = new THREE.BufferGeometry();
+  churamGeo.setAttribute('position', new THREE.Float32BufferAttribute(churamPositions, 3));
+  churamGeo.setAttribute('uv', new THREE.Float32BufferAttribute(churamUvs, 2));
+  churamGeo.setIndex(churamIndices);
+  churamGeo.computeVertexNormals();
+  const churamMat = makeRoadMat(textures.roadMain, 1, 1);
+  const churamMesh = new THREE.Mesh(churamGeo, churamMat);
+  churamMesh.receiveShadow = true;
+  group.add(churamMesh);
+  disposables.push(churamGeo);
+
+  // Authentic yellow-and-black Kerala Churam crash barrier blocks along outer hairpin bends
+  const ghatPostGeo = new THREE.BoxGeometry(0.45, 0.85, 1.3);
+  const ghatPostMatY = new THREE.MeshStandardMaterial({ color: 0xfacc15, roughness: 0.65 });
+  const ghatPostMatB = new THREE.MeshStandardMaterial({ color: 0x111827, roughness: 0.72 });
+  for (let i = 3; i < CHURAM_SAMPLES.length - 2; i += 3) {
+    const cur = CHURAM_SAMPLES[i];
+    const next = CHURAM_SAMPLES[i + 1];
+    const tx = next.x - cur.x;
+    const tz = next.z - cur.z;
+    const tLen = Math.hypot(tx, tz) || 1;
+    const nx = -tz / tLen;
+    const nz = tx / tLen;
+    const rotY = Math.atan2(tx, tz);
+    for (const side of [-1, 1]) {
+      const px = cur.x + nx * side * (CHURAM_HALF_WIDTH + 0.55);
+      const pz = cur.z + nz * side * (CHURAM_HALF_WIDTH + 0.55);
+      const post = new THREE.Mesh(ghatPostGeo, i % 6 === 0 ? ghatPostMatY : ghatPostMatB);
+      post.position.set(px, cur.y + 0.45, pz);
+      post.rotation.y = rotY;
+      post.castShadow = !isSoftwareGl;
+      group.add(post);
+    }
+  }
+  disposables.push(ghatPostGeo, ghatPostMatY, ghatPostMatB);
+
+  // Churam Entry Warning Signboards (Pamba Foothills)
+  const addChuramSign = (x: number, z: number, title: string, sub: string, rotY: number) => {
+    const gy = groundHeightAt(x, z);
+    const sg = new THREE.Group();
+    sg.position.set(x, gy, z);
+    sg.rotation.y = rotY;
+    const poleMat = new THREE.MeshStandardMaterial({ color: 0x374151, metalness: 0.5, roughness: 0.6 });
+    const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.14, 4.4, 8), poleMat);
+    pole.position.y = 2.2;
+    sg.add(pole);
+    const sTex = createSignTexture(title, sub, '#eab308', '#111827', '#b91c1c');
+    const board = new THREE.Mesh(new THREE.BoxGeometry(5.6, 1.9, 0.18), new THREE.MeshStandardMaterial({ map: sTex }));
+    board.position.y = 4.4;
+    sg.add(board);
+    group.add(sg);
+    disposables.push(sTex, poleMat);
+  };
+  addChuramSign(-194, 174, 'SABARIMALA CHURAM', 'GHAT ROAD · USE LOW GEAR', Math.PI * 0.35);
+  addChuramSign(-278, 218, 'HAIRPIN BEND 1', 'SOUND HORN · STEEP SLOPE', Math.PI * 0.7);
+  addChuramSign(-216, 282, 'HAIRPIN BEND 2', 'CHURAM HILL CLIMB', -Math.PI * 0.3);
+
+  // Sabarimala Hilltop Terminal Apron (y = 24m)
+  const sabApronGeo = new THREE.PlaneGeometry(63, 60);
+  sabApronGeo.rotateX(-Math.PI / 2);
+  const sabApronMat = new THREE.MeshStandardMaterial({
+    map: textures.concrete,
+    roughness: 0.86,
+    polygonOffset: true,
+    polygonOffsetFactor: -1,
+    polygonOffsetUnits: -1,
+  });
+  const sabApron = new THREE.Mesh(sabApronGeo, sabApronMat);
+  sabApron.position.set(-386.5, 24.06, 372);
+  sabApron.receiveShadow = true;
+  group.add(sabApron);
+  disposables.push(sabApronGeo, sabApronMat);
+
+  // Sabarimala Temple Welcome Arch Gateway & Sannidhanam Pilgrim Pavilion
+  const sabGroup = new THREE.Group();
+  sabGroup.position.set(-388, 24, 392);
+  const sabGoldMat = new THREE.MeshStandardMaterial({ color: 0xd9a026, roughness: 0.32, metalness: 0.65 });
+  const sabWallMat = new THREE.MeshStandardMaterial({ color: 0xf4ead8, roughness: 0.76 });
+  const sabRoofMat = new THREE.MeshStandardMaterial({ map: textures.roofTile, color: 0xb0482a, roughness: 0.82 });
+  const sabWoodMat = new THREE.MeshStandardMaterial({ map: textures.wood, roughness: 0.75 });
+  const pavilionBase = new THREE.Mesh(new THREE.BoxGeometry(22, 1.2, 14), sabWallMat);
+  pavilionBase.position.y = 0.6;
+  sabGroup.add(pavilionBase);
+  const pavilionBody = new THREE.Mesh(new THREE.BoxGeometry(18, 4.8, 10), sabWoodMat);
+  pavilionBody.position.y = 3.6;
+  pavilionBody.castShadow = true;
+  sabGroup.add(pavilionBody);
+  const sabRoof1 = new THREE.Mesh(new THREE.ConeGeometry(14.5, 3.8, 4), sabRoofMat);
+  sabRoof1.rotation.y = Math.PI / 4;
+  sabRoof1.scale.set(1.12, 1, 0.85);
+  sabRoof1.position.y = 7.6;
+  sabRoof1.castShadow = true;
+  sabGroup.add(sabRoof1);
+  const sabRoof2 = new THREE.Mesh(new THREE.ConeGeometry(8.2, 2.8, 4), sabGoldMat);
+  sabRoof2.rotation.y = Math.PI / 4;
+  sabRoof2.position.y = 10.6;
+  sabGroup.add(sabRoof2);
+  const sabArchTex = createSignTexture('SABARIMALA SANNIDHANAM', 'SWAMI SHARANAM · CHURAM TOP', '#7c2d12', '#fef3c7', '#fbbf24');
+  const sabSign = new THREE.Mesh(new THREE.BoxGeometry(12, 2.0, 0.3), new THREE.MeshStandardMaterial({ map: sabArchTex }));
+  sabSign.position.set(0, 6.2, -5.6);
+  sabGroup.add(sabSign);
+  group.add(sabGroup);
+  colliders.push({
+    id: 'sabarimala_temple',
+    kind: 'building',
+    x: -388,
+    z: 392,
+    halfX: 11,
+    halfZ: 7,
+    height: 11,
+    label: 'Sabarimala Temple Pavilion',
+  });
+  disposables.push(sabGoldMat, sabWallMat, sabRoofMat, sabWoodMat, sabArchTex);
+
+  // ---------- 3C. COCHIN INTERNATIONAL AIRPORT (COK) COMPLEX ----------
+  const airportApronGeo = new THREE.PlaneGeometry(192, 152);
+  airportApronGeo.rotateX(-Math.PI / 2);
+  const airportApronMat = new THREE.MeshStandardMaterial({
+    color: 0x3b424b,
+    roughness: 0.85,
+    polygonOffset: true,
+    polygonOffsetFactor: -1,
+    polygonOffsetUnits: -1,
+  });
+  const airportApron = new THREE.Mesh(airportApronGeo, airportApronMat);
+  airportApron.position.set(374, 0.04, -195);
+  airportApron.receiveShadow = true;
+  group.add(airportApron);
+
+  // Airport Asphalt Runway (176m × 22m) with threshold markings & centerline
+  const runwayGeo = new THREE.PlaneGeometry(176, 22);
+  runwayGeo.rotateX(-Math.PI / 2);
+  const runwayMat = new THREE.MeshStandardMaterial({ color: 0x20252c, roughness: 0.86 });
+  const runway = new THREE.Mesh(runwayGeo, runwayMat);
+  runway.position.set(374, 0.06, -248);
+  runway.receiveShadow = true;
+  group.add(runway);
+  const rMarkMat = new THREE.MeshBasicMaterial({ color: 0xf8fafc });
+  for (let mx = 296; mx <= 452; mx += 16) {
+    const dash = new THREE.Mesh(new THREE.PlaneGeometry(8, 0.65).rotateX(-Math.PI / 2), rMarkMat);
+    dash.position.set(mx, 0.075, -248);
+    group.add(dash);
+  }
+  for (let zOff = -8; zOff <= 8; zOff += 3.2) {
+    const barL = new THREE.Mesh(new THREE.PlaneGeometry(7, 1.4).rotateX(-Math.PI / 2), rMarkMat);
+    barL.position.set(292, 0.075, -248 + zOff);
+    group.add(barL);
+    const barR = barL.clone();
+    barR.position.x = 456;
+    group.add(barR);
+  }
+  // Runway glowing edge lights
+  const rLightMat = new THREE.MeshStandardMaterial({
+    color: 0xfef3c7,
+    emissive: 0xfbbf24,
+    emissiveIntensity: 1.8,
+  });
+  for (let lx = 290; lx <= 458; lx += 18) {
+    for (const s of [-11.5, 11.5]) {
+      const lamp = new THREE.Mesh(new THREE.SphereGeometry(0.28, 6, 6), rLightMat);
+      lamp.position.set(lx, 0.28, -248 + s);
+      group.add(lamp);
+    }
+  }
+
+  // Traditional Kerala-style Cochin Airport Terminal (stepped Mangalore tiled roofs!)
+  const airTermGroup = new THREE.Group();
+  airTermGroup.position.set(355, 0, -198);
+  const atGlassMat = new THREE.MeshStandardMaterial({ color: 0x1e3a5f, roughness: 0.14, metalness: 0.65 });
+  const atWallMat = new THREE.MeshStandardMaterial({ color: 0xeef2f6, roughness: 0.65 });
+  const atRoofMat = new THREE.MeshStandardMaterial({ map: textures.roofTile, color: 0x9c3d22, roughness: 0.78 });
+  const atBody = new THREE.Mesh(new THREE.BoxGeometry(58, 9.5, 18), atGlassMat);
+  atBody.position.y = 4.75;
+  atBody.castShadow = true;
+  airTermGroup.add(atBody);
+  const atFascia = new THREE.Mesh(new THREE.BoxGeometry(62, 1.4, 21), atWallMat);
+  atFascia.position.y = 9.8;
+  airTermGroup.add(atFascia);
+  for (const rx of [-18, 0, 18]) {
+    const tRoof = new THREE.Mesh(new THREE.ConeGeometry(13.5, 5.2, 4), atRoofMat);
+    tRoof.rotation.y = Math.PI / 4;
+    tRoof.scale.set(1.05, 1, 0.9);
+    tRoof.position.set(rx, 13.0, 0);
+    tRoof.castShadow = true;
+    airTermGroup.add(tRoof);
+  }
+  const atSignTex = createSignTexture('COCHIN INTL AIRPORT', 'COK · ARRIVALS & DEPARTURES', '#0f4c81', '#ffffff', '#facc15');
+  const atSign = new THREE.Mesh(new THREE.BoxGeometry(18, 2.2, 0.35), new THREE.MeshStandardMaterial({ map: atSignTex }));
+  atSign.position.set(0, 11.2, 10.7);
+  airTermGroup.add(atSign);
+  group.add(airTermGroup);
+  colliders.push({
+    id: 'cochin_airport_terminal',
+    kind: 'building',
+    x: 355,
+    z: -198,
+    halfX: 30,
+    halfZ: 10,
+    height: 15,
+    label: 'Cochin Intl Airport Terminal',
+  });
+
+  // ATC Control Tower
+  const atcGroup = new THREE.Group();
+  atcGroup.position.set(428, 0, -210);
+  const atcShaft = new THREE.Mesh(new THREE.CylinderGeometry(2.8, 3.8, 24, 10), atWallMat);
+  atcShaft.position.y = 12;
+  atcShaft.castShadow = true;
+  atcGroup.add(atcShaft);
+  const atcCab = new THREE.Mesh(new THREE.CylinderGeometry(5.8, 4.0, 4.6, 10), atGlassMat);
+  atcCab.position.y = 26;
+  atcGroup.add(atcCab);
+  const atcCap = new THREE.Mesh(new THREE.ConeGeometry(6.2, 2.4, 10), atRoofMat);
+  atcCap.position.y = 29.5;
+  atcGroup.add(atcCap);
+  group.add(atcGroup);
+  colliders.push({ id: 'atc_tower', kind: 'building', x: 428, z: -210, halfX: 4.5, halfZ: 4.5, height: 30 });
+
+  // Parked Commercial Passenger Airplane near terminal apron
+  const planeGroup = new THREE.Group();
+  planeGroup.position.set(395, 3.2, -230);
+  planeGroup.rotation.y = Math.PI * 0.14;
+  const pWhite = new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.25, metalness: 0.3 });
+  const pAccent = new THREE.MeshStandardMaterial({ color: 0x0ea5e9, roughness: 0.3, metalness: 0.4 });
+  const fuselage = new THREE.Mesh(new THREE.CylinderGeometry(1.9, 1.9, 26, 12), pWhite);
+  fuselage.rotation.z = Math.PI / 2;
+  fuselage.castShadow = true;
+  planeGroup.add(fuselage);
+  const nose = new THREE.Mesh(new THREE.SphereGeometry(1.9, 12, 10), pWhite);
+  nose.scale.set(1.6, 1, 1);
+  nose.position.x = 13;
+  planeGroup.add(nose);
+  const wings = new THREE.Mesh(new THREE.BoxGeometry(5.8, 0.35, 26), pWhite);
+  wings.position.set(1.5, -0.4, 0);
+  planeGroup.add(wings);
+  const tailFin = new THREE.Mesh(new THREE.BoxGeometry(5.0, 5.4, 0.35), pAccent);
+  tailFin.position.set(-11.2, 3.0, 0);
+  planeGroup.add(tailFin);
+  const hTail = new THREE.Mesh(new THREE.BoxGeometry(3.2, 0.25, 10), pAccent);
+  hTail.position.set(-11.5, 0.4, 0);
+  planeGroup.add(hTail);
+  for (const ez of [-5.2, 5.2]) {
+    const eng = new THREE.Mesh(new THREE.CylinderGeometry(0.75, 0.75, 3.2, 10), pAccent);
+    eng.rotation.z = Math.PI / 2;
+    eng.position.set(2.4, -1.1, ez);
+    planeGroup.add(eng);
+  }
+  group.add(planeGroup);
+  disposables.push(airportApronGeo, airportApronMat, runwayGeo, runwayMat, rMarkMat, rLightMat, atGlassMat, atWallMat, atRoofMat, atSignTex, pWhite, pAccent);
 
   // Kochi Bus Terminal Paved Apron
   const termGeo = new THREE.PlaneGeometry(54, 34);
@@ -852,6 +1162,7 @@ export function buildKeralaWorld(
 
   // Scatter charming Kerala village & town houses along roads (clear of roadbeds!)
   const houseSpots: Array<[number, number, number, number, number]> = [
+    // Existing town corridor houses
     [-26, 76, Math.PI / 2, 1.0, 0],
     [24, 72, -Math.PI / 2, 1.05, 1],
     [24, 102, -Math.PI / 2, 0.95, 2],
@@ -871,6 +1182,24 @@ export function buildKeralaWorld(
     [146, 26, Math.PI, 1.0, 1],
     [-76, 152, Math.PI, 1.1, 0],
     [60, -152, 0, 1.0, 3],
+    // Pala Local Village (South NH 66)
+    [-26, 304, Math.PI / 2, 1.05, 0],
+    [24, 308, -Math.PI / 2, 0.98, 2],
+    [-26, 336, Math.PI / 2, 1.0, 1],
+    [24, 342, -Math.PI / 2, 1.08, 3],
+    [-44, 322, 0, 0.95, 2],
+    // Idukki Spice Village (West Spur)
+    [-228, 96, 0, 1.0, 1],
+    [-258, 96, 0, 1.06, 0],
+    [-282, 102, Math.PI / 2, 0.95, 3],
+    [-238, 136, Math.PI, 1.04, 2],
+    [-272, 136, Math.PI, 1.0, 0],
+    // Kumarakom Backwater Village (East)
+    [286, 48, Math.PI / 2, 1.02, 0],
+    [332, 56, -Math.PI / 2, 1.0, 1],
+    [286, 98, Math.PI / 2, 1.08, 2],
+    [332, 118, -Math.PI / 2, 0.96, 3],
+    [288, 154, Math.PI / 2, 1.0, 1],
   ];
   houseSpots.forEach(([x, z, r, s, c]) => addKeralaHouse(x, z, r, s, c));
 
@@ -945,6 +1274,24 @@ export function buildKeralaWorld(
   addCivicBuilding(-48, -62, 20, 12, 10.2, 0xe6dac3, 'ST. MARYS COLLEGE', 'KOCHI CAMPUS', '#1e40af');
   addCivicBuilding(52, 62, 15, 13, 16.5, 0xd8dfe6, 'BACKWATER HEIGHTS', 'APARTMENTS', '#0f766e');
   addCivicBuilding(-145, -155, 16, 11, 7.6, 0xede6d9, 'MUNNAR TEA RESORT', 'HIGH RANGE VIEW', '#166534');
+  // New Regional Hospitals
+  addCivicBuilding(34, 256, 24, 15, 14.5, 0xf1f5f9, 'MEDICAL COLLEGE HOSPITAL', 'KOTTAYAM · 24HR EMERGENCY', '#dc2626');
+  addCivicBuilding(254, -148, 22, 14, 11.5, 0xf1f5f9, 'AIRPORT CARE HOSPITAL', 'COK EXPRESSWAY CLINIC', '#dc2626');
+
+  // Red Cross Emblems on Regional Hospitals
+  const redCrossMat = new THREE.MeshBasicMaterial({ color: 0xef4444 });
+  const addRedCross = (x: number, y: number, z: number, rotY = 0) => {
+    const cg = new THREE.Group();
+    cg.position.set(x, y, z);
+    cg.rotation.y = rotY;
+    cg.add(new THREE.Mesh(new THREE.BoxGeometry(2.8, 0.85, 0.25), redCrossMat));
+    cg.add(new THREE.Mesh(new THREE.BoxGeometry(0.85, 2.8, 0.25), redCrossMat));
+    group.add(cg);
+  };
+  addRedCross(38, 12.2, -55.8);
+  addRedCross(21.8, 12.5, 256, Math.PI / 2);
+  addRedCross(254, 9.5, -155.3);
+  disposables.push(redCrossMat);
 
   // ---------- 11. INSTANCED COCONUT PALMS, RUBBER TREES & ROCKS ----------
   const seedRand = (seed: number) => {
@@ -957,10 +1304,18 @@ export function buildKeralaWorld(
   const rockPositions: Array<{ x: number; z: number; y: number; s: number; rot: number }> = [];
 
   const isClearOfRoadsAndTown = (x: number, z: number): boolean => {
-    if (Math.abs(x) < 18 && Math.abs(z) < 250) return false;
-    if (Math.abs(z) < 16 && Math.abs(x) < 240) return false;
-    if (Math.abs(Math.abs(x) - RING_COORD) < 13 && Math.abs(z) < RING_COORD + 16) return false;
-    if (Math.abs(Math.abs(z) - RING_COORD) < 13 && Math.abs(x) < RING_COORD + 16) return false;
+    if (Math.abs(x) < 18 && z > -250 && z < 385) return false; // NH 66 + Pala Village
+    if (Math.abs(z) < 16 && x > -240 && x < 330) return false; // Town Ave East
+    if (Math.abs(z + RING_COORD) < 15 && x > -RING_COORD - 16 && x < 310) return false; // North Ring + Airport Hwy
+    if (Math.abs(z - RING_COORD) < 15 && x > -RING_COORD - 16 && x < 330) return false; // South Ring
+    if (Math.abs(Math.abs(x) - RING_COORD) < 14 && Math.abs(z) < RING_COORD + 16) return false;
+    if (Math.abs(x - 310) < 15 && z > -12 && z < 195) return false; // Kumarakom link
+    if (Math.abs(z - 115) < 14 && x > -305 && x < -172) return false; // Idukki village spur
+    if (queryChuramRoad(x, z).dist < CHURAM_HALF_WIDTH + 6.5) return false; // Sabarimala Churam
+    if (isInSabarimalaApron(x, z)) return false;
+    if (isInAirportZone(x, z)) return false;
+    if (x > 16 && x < 54 && z > 238 && z < 274) return false; // Medical College Hospital
+    if (x > 238 && x < 272 && z > -164 && z < -132) return false; // Airport Care Hospital
     if (x > -72 && x < -4 && z > 24 && z < 74) return false; // terminal
     if (Math.abs(x - RIVER_CENTER_X) < RIVER_HALF_WIDTH + 3) return false;
     if (Math.abs(x) < 62 && Math.abs(z) < 62) return false; // dense town core
@@ -968,14 +1323,14 @@ export function buildKeralaWorld(
     return true;
   };
 
-  for (let i = 0; i < 620; i++) {
-    const x = (seedRand(i * 3.1) - 0.5) * 580;
-    const z = (seedRand(i * 5.7 + 9) - 0.5) * 580;
+  for (let i = 0; i < 920; i++) {
+    const x = (seedRand(i * 3.1) - 0.5) * 1020;
+    const z = (seedRand(i * 5.7 + 9) - 0.5) * 1020;
     if (!isClearOfRoadsAndTown(x, z)) continue;
     const y = groundHeightAt(x, z);
     const s = 0.82 + seedRand(i * 2.3) * 0.45;
     const rot = seedRand(i * 7.1) * Math.PI * 2;
-    if (isInHighAltitudeSnowZone(x, z) && y > 10) {
+    if ((isInHighAltitudeSnowZone(x, z) && y > 10) || (x < -210 && z > 190)) {
       treePositions.push({ x, z, y, s: s * 1.1, rot });
     } else if (i % 3 !== 0) {
       palmPositions.push({ x, z, y, s, rot });
@@ -983,9 +1338,9 @@ export function buildKeralaWorld(
       treePositions.push({ x, z, y, s, rot });
     }
   }
-  for (let i = 0; i < 95; i++) {
-    const x = (seedRand(i * 11.3 + 42) - 0.5) * 540;
-    const z = (seedRand(i * 9.7 + 19) - 0.5) * 540;
+  for (let i = 0; i < 140; i++) {
+    const x = (seedRand(i * 11.3 + 42) - 0.5) * 980;
+    const z = (seedRand(i * 9.7 + 19) - 0.5) * 980;
     if (!isClearOfRoadsAndTown(x, z)) continue;
     rockPositions.push({
       x,
@@ -1025,7 +1380,7 @@ export function buildKeralaWorld(
     palmCrownInst.setColorAt(i, cInst);
 
     // Add solid trunk colliders only near playable road zones to stay ultra fast
-    if (Math.abs(p.x) < 230 && Math.abs(p.z) < 230) {
+    if (Math.abs(p.x) < 470 && Math.abs(p.z) < 470) {
       colliders.push({
         id: `palm_${i}`,
         kind: 'tree',
@@ -1074,7 +1429,7 @@ export function buildKeralaWorld(
     }
     tCrownInst.setColorAt(i, cInst);
 
-    if (Math.abs(p.x) < 230 && Math.abs(p.z) < 230) {
+    if (Math.abs(p.x) < 470 && Math.abs(p.z) < 470) {
       colliders.push({
         id: `tree_${i}`,
         kind: 'tree',
@@ -1105,7 +1460,7 @@ export function buildKeralaWorld(
     dummy.scale.set(p.s * 1.2, p.s * 0.72, p.s);
     dummy.updateMatrix();
     rockInst.setMatrixAt(i, dummy.matrix);
-    if (Math.abs(p.x) < 230 && Math.abs(p.z) < 230) {
+    if (Math.abs(p.x) < 470 && Math.abs(p.z) < 470) {
       colliders.push({
         id: `rock_${i}`,
         kind: 'rock',
