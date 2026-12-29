@@ -42,9 +42,14 @@ export interface WorldRefs {
   colliders: ColliderBox[];
   trafficLightVisuals: TrafficLightVisual[];
   streetLampBulbs: THREE.MeshStandardMaterial[];
+  volumetricLampMats: THREE.MeshBasicMaterial[];
+  nightWindowMats: THREE.MeshStandardMaterial[];
+  catEyeMats: THREE.MeshStandardMaterial[];
+  concertBeamMats: THREE.MeshBasicMaterial[];
   roadMaterials: THREE.MeshStandardMaterial[];
   waterMesh: THREE.Mesh;
   waterUniforms: { uTime: { value: number } };
+  waterNormalMap: THREE.CanvasTexture;
   waterfallMesh: THREE.Mesh;
   snowZoneCapMat: THREE.MeshStandardMaterial;
   shopBeaconMeshes: THREE.Mesh[];
@@ -68,6 +73,10 @@ export function buildKeralaWorld(
   const colliders: ColliderBox[] = [];
   const trafficLightVisuals: TrafficLightVisual[] = [];
   const streetLampBulbs: THREE.MeshStandardMaterial[] = [];
+  const volumetricLampMats: THREE.MeshBasicMaterial[] = [];
+  const nightWindowMats: THREE.MeshStandardMaterial[] = [];
+  const catEyeMats: THREE.MeshStandardMaterial[] = [];
+  const concertBeamMats: THREE.MeshBasicMaterial[] = [];
   const roadMaterials: THREE.MeshStandardMaterial[] = [];
   const shopBeaconMeshes: THREE.Mesh[] = [];
   const concertSpotlights: THREE.Mesh[] = [];
@@ -119,6 +128,8 @@ export function buildKeralaWorld(
   const terrainMat = track(
     new THREE.MeshStandardMaterial({
       map: textures.grass,
+      normalMap: textures.grassNormal,
+      normalScale: new THREE.Vector2(0.8, 0.8),
       vertexColors: true,
       roughness: 0.94,
       metalness: 0.02,
@@ -149,11 +160,14 @@ export function buildKeralaWorld(
   waterGeo.rotateX(-Math.PI / 2);
   const waterMat = track(
     new THREE.MeshStandardMaterial({
-      color: 0x165e69,
-      roughness: 0.18,
-      metalness: 0.35,
+      color: 0x0f5663,
+      normalMap: textures.waterNormal,
+      normalScale: new THREE.Vector2(0.95, 0.95),
+      roughness: 0.08,
+      metalness: 0.56,
+      envMapIntensity: 1.75,
       transparent: true,
-      opacity: 0.9,
+      opacity: 0.92,
     })
   );
   waterMat.onBeforeCompile = (shader) => {
@@ -199,9 +213,12 @@ export function buildKeralaWorld(
     const mat = track(
       new THREE.MeshStandardMaterial({
         map: cloned,
+        normalMap: textures.roadNormal,
+        normalScale: new THREE.Vector2(0.65, 0.65),
         roughnessMap: textures.roadRoughness,
         roughness: 0.88,
-        metalness: 0.04,
+        metalness: 0.08,
+        envMapIntensity: 1.25,
         polygonOffset: true,
         polygonOffsetFactor: -1,
         polygonOffsetUnits: -1,
@@ -211,12 +228,14 @@ export function buildKeralaWorld(
     return mat;
   };
 
-  // Shared non-tarred red laterite mud/gravel road material
+  // Shared non-tarred red laterite mud/gravel road material with chunky normal map
   const dirtMat = track(
     new THREE.MeshStandardMaterial({
-      color: 0x9b5a34,
-      roughness: 0.96,
-      metalness: 0.0,
+      map: textures.dirtAlbedo,
+      normalMap: textures.dirtNormal,
+      normalScale: new THREE.Vector2(1.15, 1.15),
+      roughness: 0.95,
+      metalness: 0.02,
       polygonOffset: true,
       polygonOffsetFactor: -1,
       polygonOffsetUnits: -1,
@@ -225,6 +244,8 @@ export function buildKeralaWorld(
   const dirtEdgeMat = track(
     new THREE.MeshStandardMaterial({
       color: 0x734124,
+      normalMap: textures.dirtNormal,
+      normalScale: new THREE.Vector2(0.9, 0.9),
       roughness: 0.98,
       polygonOffset: true,
       polygonOffsetFactor: -1,
@@ -277,9 +298,12 @@ export function buildKeralaWorld(
       mat = track(
         new THREE.MeshStandardMaterial({
           map: rTex,
+          normalMap: textures.roadNormal,
+          normalScale: new THREE.Vector2(0.65, 0.65),
           roughnessMap: textures.roadRoughness,
           roughness: 0.88,
-          metalness: 0.04,
+          metalness: 0.08,
+          envMapIntensity: 1.25,
           polygonOffset: true,
           polygonOffsetFactor: -1,
           polygonOffsetUnits: -1,
@@ -1059,24 +1083,35 @@ export function buildKeralaWorld(
   );
   const ledScreen = new THREE.Mesh(
     new THREE.BoxGeometry(19, 8.2, 0.6),
-    track(new THREE.MeshStandardMaterial({ map: ledTex, emissive: 0x3b0764, emissiveIntensity: 0.65 }))
+    track(
+      new THREE.MeshStandardMaterial({
+        map: ledTex,
+        emissive: 0xc026d3,
+        emissiveMap: ledTex,
+        emissiveIntensity: 1.35,
+        roughness: 0.25,
+      })
+    )
   );
   ledScreen.position.set(0, 6.4, -19.2);
   stadGroup.add(ledScreen);
-  // Sweeping concert spotlight beams
-  const beamGeo = track(new THREE.ConeGeometry(6.2, 28, 12, 1, true));
-  beamGeo.translate(0, -14, 0);
+  // Sweeping additive volumetric concert spotlight beams
+  const beamGeo = track(new THREE.ConeGeometry(6.6, 30, 14, 1, true));
+  beamGeo.translate(0, -15, 0);
   const beamColors = [0xec4899, 0x38bdf8, 0xfacc15];
   for (let b = 0; b < 3; b++) {
     const beamMat = track(
       new THREE.MeshBasicMaterial({
         color: beamColors[b],
+        alphaMap: textures.volumetricCone,
         transparent: true,
-        opacity: 0.22,
+        opacity: 0.28,
+        blending: THREE.AdditiveBlending,
         side: THREE.DoubleSide,
         depthWrite: false,
       })
     );
+    concertBeamMats.push(beamMat);
     const beam = new THREE.Mesh(beamGeo, beamMat);
     beam.position.set((b - 1) * 7.5, 11.5, -15);
     stadGroup.add(beam);
@@ -1137,7 +1172,9 @@ export function buildKeralaWorld(
   const termMat = track(
     new THREE.MeshStandardMaterial({
       map: textures.concrete,
-      roughness: 0.85,
+      normalMap: textures.wallNormal,
+      normalScale: new THREE.Vector2(0.55, 0.55),
+      roughness: 0.84,
       polygonOffset: true,
       polygonOffsetFactor: -1,
       polygonOffsetUnits: -1,
@@ -1148,7 +1185,14 @@ export function buildKeralaWorld(
   termApron.receiveShadow = true;
   group.add(termApron);
 
-  const swMat = track(new THREE.MeshStandardMaterial({ map: textures.sidewalk, roughness: 0.86 }));
+  const swMat = track(
+    new THREE.MeshStandardMaterial({
+      map: textures.sidewalk,
+      normalMap: textures.sidewalkNormal,
+      normalScale: new THREE.Vector2(0.85, 0.85),
+      roughness: 0.84,
+    })
+  );
   for (const side of [-1, 1]) {
     for (const segZ of [-44, 44]) {
       const sw = new THREE.Mesh(new THREE.BoxGeometry(3.2, 0.16, 70), swMat);
@@ -1315,30 +1359,157 @@ export function buildKeralaWorld(
   gantry.add(gBoard);
   group.add(gantry);
 
-  // ---------- 6. STREETLIGHTS ----------
+  // ---------- 6. INSTANCED STREETLIGHTS, VOLUMETRIC CONES & SOLAR ROAD CAT-EYES ----------
   const lampBulbMat = track(
-    new THREE.MeshStandardMaterial({ color: 0xfff8dc, emissive: 0xffc864, emissiveIntensity: 0.08 })
+    new THREE.MeshStandardMaterial({
+      color: 0xfff8dc,
+      emissive: 0xffc864,
+      emissiveIntensity: 0.08,
+      roughness: 0.15,
+    })
   );
   streetLampBulbs.push(lampBulbMat);
-  const addStreetLamp = (x: number, z: number, sideX: number) => {
-    const lg = new THREE.Group();
-    lg.position.set(x, 0, z);
-    const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.12, 6.6, 6), poleMat);
-    pole.position.y = 3.3;
-    lg.add(pole);
-    const arm = new THREE.Mesh(new THREE.BoxGeometry(1.6, 0.08, 0.1), poleMat);
-    arm.position.set(sideX * 0.72, 6.5, 0);
-    lg.add(arm);
-    const head = new THREE.Mesh(new THREE.BoxGeometry(0.56, 0.12, 0.28), lampBulbMat);
-    head.position.set(sideX * 1.38, 6.42, 0);
-    lg.add(head);
-    group.add(lg);
-  };
-  for (let z = -150; z <= 150; z += 40) {
-    if (Math.abs(z) < 16) continue;
-    addStreetLamp(-9.1, z, 1);
-    addStreetLamp(9.1, z, -1);
+
+  const lampConeMat = track(
+    new THREE.MeshBasicMaterial({
+      color: 0xffdca0,
+      alphaMap: textures.volumetricCone,
+      transparent: true,
+      opacity: 0.0,
+      blending: THREE.AdditiveBlending,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    })
+  );
+  volumetricLampMats.push(lampConeMat);
+
+  const lampPoolMat = track(
+    new THREE.MeshBasicMaterial({
+      map: textures.lightPool,
+      transparent: true,
+      opacity: 0.0,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -2,
+    })
+  );
+  volumetricLampMats.push(lampPoolMat);
+
+  interface LampSpot { x: number; z: number; y: number; rotY: number; }
+  const lampSpots: LampSpot[] = [];
+
+  // NH 66 main highway lamps (extended north & south)
+  for (let z = -220; z <= 340; z += 40) {
+    if (Math.abs(z) < 18) continue;
+    lampSpots.push({ x: -9.1, z, y: groundHeightAt(-9.1, z), rotY: 0 });
+    lampSpots.push({ x: 9.1, z, y: groundHeightAt(9.1, z), rotY: Math.PI });
   }
+  // East-West Kochi avenue lamps
+  for (let x = -160; x <= 280; x += 44) {
+    if (Math.abs(x) < 18 || Math.abs(x - RIVER_CENTER_X) < RIVER_HALF_WIDTH + 12) continue;
+    lampSpots.push({ x, z: -7.6, y: groundHeightAt(x, -7.6), rotY: -Math.PI / 2 });
+    lampSpots.push({ x, z: 7.6, y: groundHeightAt(x, 7.6), rotY: Math.PI / 2 });
+  }
+  // Airport Expressway north ring lamps
+  for (let x = -140; x <= 290; x += 50) {
+    if (Math.abs(x) < 16 || Math.abs(x - RIVER_CENTER_X) < RIVER_HALF_WIDTH + 12) continue;
+    if (x > 210 && x < 254) continue; // skip inside Kuthiran tunnel
+    lampSpots.push({ x, z: -187.4, y: groundHeightAt(x, -187.4), rotY: -Math.PI / 2 });
+  }
+  // Sabarimala Pamba approach lamps
+  for (let x = -160; x <= -20; x += 46) {
+    lampSpots.push({ x, z: 172.6, y: groundHeightAt(x, 172.6), rotY: -Math.PI / 2 });
+  }
+
+  const lampPoleGeo = track(new THREE.CylinderGeometry(0.08, 0.13, 6.6, 6));
+  const lampArmGeo = track(new THREE.BoxGeometry(1.6, 0.08, 0.11));
+  const lampHeadGeo = track(new THREE.BoxGeometry(0.62, 0.14, 0.3));
+  const lampConeGeo = track(new THREE.ConeGeometry(4.2, 6.4, 10, 1, true));
+  lampConeGeo.translate(0, -3.2, 0);
+  const lampPoolGeo = track(new THREE.PlaneGeometry(9.6, 9.6));
+  lampPoolGeo.rotateX(-Math.PI / 2);
+
+  const lPoleInst = new THREE.InstancedMesh(lampPoleGeo, poleMat, lampSpots.length);
+  const lArmInst = new THREE.InstancedMesh(lampArmGeo, poleMat, lampSpots.length);
+  const lHeadInst = new THREE.InstancedMesh(lampHeadGeo, lampBulbMat, lampSpots.length);
+  const lConeInst = new THREE.InstancedMesh(lampConeGeo, lampConeMat, lampSpots.length);
+  const lPoolInst = new THREE.InstancedMesh(lampPoolGeo, lampPoolMat, lampSpots.length);
+  const lDummy = new THREE.Object3D();
+
+  lampSpots.forEach((sp, i) => {
+    const dirX = Math.cos(sp.rotY);
+    const dirZ = -Math.sin(sp.rotY);
+
+    lDummy.position.set(sp.x, sp.y + 3.3, sp.z);
+    lDummy.rotation.set(0, sp.rotY, 0);
+    lDummy.scale.set(1, 1, 1);
+    lDummy.updateMatrix();
+    lPoleInst.setMatrixAt(i, lDummy.matrix);
+
+    lDummy.position.set(sp.x + dirX * 0.72, sp.y + 6.5, sp.z + dirZ * 0.72);
+    lDummy.updateMatrix();
+    lArmInst.setMatrixAt(i, lDummy.matrix);
+
+    const hx = sp.x + dirX * 1.38;
+    const hz = sp.z + dirZ * 1.38;
+    lDummy.position.set(hx, sp.y + 6.42, hz);
+    lDummy.updateMatrix();
+    lHeadInst.setMatrixAt(i, lDummy.matrix);
+
+    lDummy.position.set(hx, sp.y + 6.38, hz);
+    lDummy.rotation.set(0, 0, 0);
+    lDummy.updateMatrix();
+    lConeInst.setMatrixAt(i, lDummy.matrix);
+
+    lDummy.position.set(hx + dirX * 0.6, sp.y + 0.09, hz + dirZ * 0.6);
+    lDummy.updateMatrix();
+    lPoolInst.setMatrixAt(i, lDummy.matrix);
+  });
+  [lPoleInst, lArmInst, lHeadInst, lConeInst, lPoolInst].forEach((im) => {
+    im.instanceMatrix.needsUpdate = true;
+    im.computeBoundingSphere();
+    group.add(im);
+  });
+
+  // Instanced emissive solar road cat-eyes along NH 66 median & shoulders (blooms beautifully at night!)
+  const catEyeAmberMat = track(
+    new THREE.MeshStandardMaterial({
+      color: 0xfbbf24,
+      emissive: 0xf59e0b,
+      emissiveIntensity: 0.2,
+      roughness: 0.2,
+      metalness: 0.4,
+    })
+  );
+  const catEyeWhiteMat = track(
+    new THREE.MeshStandardMaterial({
+      color: 0xe2e8f0,
+      emissive: 0xbae6fd,
+      emissiveIntensity: 0.16,
+      roughness: 0.2,
+      metalness: 0.4,
+    })
+  );
+  catEyeMats.push(catEyeAmberMat, catEyeWhiteMat);
+  const catEyeGeo = track(new THREE.BoxGeometry(0.18, 0.055, 0.22));
+  const amberMatrices: THREE.Matrix4[] = [];
+  const whiteMatrices: THREE.Matrix4[] = [];
+  for (let z = -225; z <= 355; z += 12) {
+    if (Math.abs(z) < 12) continue;
+    lDummy.rotation.set(0, 0, 0);
+    lDummy.scale.set(1, 1, 1);
+    lDummy.position.set(0, 0.08, z);
+    lDummy.updateMatrix();
+    amberMatrices.push(lDummy.matrix.clone());
+    for (const sx of [-7.85, 7.85]) {
+      lDummy.position.set(sx, 0.08, z);
+      lDummy.updateMatrix();
+      whiteMatrices.push(lDummy.matrix.clone());
+    }
+  }
+  makeInst(catEyeGeo, catEyeAmberMat, amberMatrices);
+  makeInst(catEyeGeo, catEyeWhiteMat, whiteMatrices);
 
   // ---------- 7. BUS TERMINAL SHELTER & BUS STOPS ----------
   const buildBusStopShelter = (stop: (typeof BUS_STOPS)[number]) => {
@@ -1347,8 +1518,18 @@ export function buildKeralaWorld(
     sg.position.set(stop.x, gy, stop.z);
     sg.rotation.y = stop.rotY;
     const metalMat = new THREE.MeshStandardMaterial({ color: 0x1e3a5f, roughness: 0.4, metalness: 0.65 });
-    const roofMat = new THREE.MeshStandardMaterial({ map: textures.roofTile, roughness: 0.75 });
-    const benchMat = new THREE.MeshStandardMaterial({ map: textures.wood, roughness: 0.8 });
+    const roofMat = new THREE.MeshStandardMaterial({
+      map: textures.roofTile,
+      normalMap: textures.roofTileNormal,
+      normalScale: new THREE.Vector2(0.95, 0.95),
+      roughness: 0.75,
+    });
+    const benchMat = new THREE.MeshStandardMaterial({
+      map: textures.wood,
+      normalMap: textures.woodNormal,
+      normalScale: new THREE.Vector2(0.8, 0.8),
+      roughness: 0.8,
+    });
     const back = new THREE.Mesh(
       new THREE.BoxGeometry(5.6, 2.5, 0.16),
       new THREE.MeshStandardMaterial({ color: 0xe5e0d5, roughness: 0.85 })
@@ -1584,12 +1765,50 @@ export function buildKeralaWorld(
 
   // ---------- 10. TRADITIONAL KERALA HOUSES, HOSPITALS & SCHOOL WITH PLAYING CHILDREN ----------
   const wallTexPool = [textures.wallCream, textures.wallOchre, textures.wallTeal, textures.wallBrick];
-  const sharedHouseRoofMat = track(new THREE.MeshStandardMaterial({ map: textures.roofTile, roughness: 0.78 }));
-  const sharedTrimMat = track(new THREE.MeshStandardMaterial({ color: 0xf5f0e6, roughness: 0.8 }));
-  const sharedWinMat = track(new THREE.MeshStandardMaterial({ color: 0x2c3e50, roughness: 0.25, metalness: 0.35 }));
-  const sharedWoodMat = track(new THREE.MeshStandardMaterial({ map: textures.wood, roughness: 0.8 }));
+  const sharedHouseRoofMat = track(
+    new THREE.MeshStandardMaterial({
+      map: textures.roofTile,
+      normalMap: textures.roofTileNormal,
+      normalScale: new THREE.Vector2(1.0, 1.0),
+      roughness: 0.76,
+    })
+  );
+  const sharedTrimMat = track(
+    new THREE.MeshStandardMaterial({
+      color: 0xf5f0e6,
+      normalMap: textures.wallNormal,
+      normalScale: new THREE.Vector2(0.4, 0.4),
+      roughness: 0.8,
+    })
+  );
+  const sharedWinMat = track(
+    new THREE.MeshStandardMaterial({
+      color: 0x2c3e50,
+      emissive: 0xffc970,
+      emissiveIntensity: 0.0,
+      roughness: 0.14,
+      metalness: 0.55,
+      envMapIntensity: 1.4,
+    })
+  );
+  nightWindowMats.push(sharedWinMat);
+  const sharedWoodMat = track(
+    new THREE.MeshStandardMaterial({
+      map: textures.wood,
+      normalMap: textures.woodNormal,
+      normalScale: new THREE.Vector2(0.85, 0.85),
+      roughness: 0.78,
+    })
+  );
   const sharedHouseWallMats = wallTexPool.map((t) =>
-    track(new THREE.MeshStandardMaterial({ map: t, roughness: 0.88 }))
+    track(
+      new THREE.MeshStandardMaterial({
+        map: t,
+        normalMap: textures.wallNormal,
+        normalScale: new THREE.Vector2(0.65, 0.65),
+        roughness: 0.88,
+      })
+    )
   );
 
   const addKeralaHouse = (x: number, z: number, rotY: number, scale = 1, colorIdx = 0) => {
@@ -1929,7 +2148,15 @@ export function buildKeralaWorld(
   group.add(tTrunkInst, tCrownInst);
 
   const rockGeo = track(new THREE.DodecahedronGeometry(1.1, 0));
-  const rockMat = track(new THREE.MeshStandardMaterial({ color: 0x6b7280, roughness: 0.92 }));
+  const rockMat = track(
+    new THREE.MeshStandardMaterial({
+      color: 0x7c828c,
+      normalMap: textures.rockNormal,
+      normalScale: new THREE.Vector2(1.2, 1.2),
+      roughness: 0.9,
+      metalness: 0.05,
+    })
+  );
   const rockInst = new THREE.InstancedMesh(rockGeo, rockMat, rockPositions.length);
   rockPositions.forEach((p, i) => {
     dummy.position.set(p.x, p.y + 0.3 * p.s, p.z);
@@ -1937,6 +2164,9 @@ export function buildKeralaWorld(
     dummy.scale.set(p.s * 1.2, p.s * 0.72, p.s);
     dummy.updateMatrix();
     rockInst.setMatrixAt(i, dummy.matrix);
+    const l = 0.34 + seedRand(i * 5.7) * 0.2;
+    cInst.setHSL(0.07 + (seedRand(i * 2.9) - 0.5) * 0.04, 0.14, l);
+    rockInst.setColorAt(i, cInst);
     if (Math.abs(p.x) < 510 && Math.abs(p.z) < 510) {
       colliders.push({
         id: `rock_${i}`,
@@ -1951,6 +2181,7 @@ export function buildKeralaWorld(
     }
   });
   rockInst.instanceMatrix.needsUpdate = true;
+  if (rockInst.instanceColor) rockInst.instanceColor.needsUpdate = true;
   rockInst.computeBoundingSphere();
   group.add(rockInst);
 
@@ -1959,9 +2190,14 @@ export function buildKeralaWorld(
     colliders,
     trafficLightVisuals,
     streetLampBulbs,
+    volumetricLampMats,
+    nightWindowMats,
+    catEyeMats,
+    concertBeamMats,
     roadMaterials,
     waterMesh,
     waterUniforms,
+    waterNormalMap: textures.waterNormal,
     waterfallMesh,
     snowZoneCapMat,
     shopBeaconMeshes,

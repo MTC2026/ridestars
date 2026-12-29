@@ -53,6 +53,7 @@ import {
   TOLL_GATE_POS,
 } from './worldData';
 import { createRideVehicleRig, RideVehicleRig } from './rideVehicle';
+import { createPostPipeline, PostPipeline } from './postProcessing';
 
 const GEAR_RATIOS: Record<string, { maxKmh: number; accelForce: number; dir: number }> = {
   R: { maxKmh: 18, accelForce: 3.1, dir: -1 },
@@ -101,6 +102,9 @@ export class RidestarEngine {
   private passengers!: PassengerSystem;
   private rideVehicle!: RideVehicleRig;
   private weather!: WeatherSystem;
+  private postPipeline: PostPipeline | null = null;
+  private envMaps: Partial<Record<'day' | 'sunset' | 'rain' | 'night', THREE.Texture>> = {};
+  private currentEnvMood: 'day' | 'sunset' | 'rain' | 'night' = 'day';
   private sunLight!: THREE.DirectionalLight;
   private hemiLight!: THREE.HemisphereLight;
   private audio = new RidestarAudio();
@@ -390,10 +394,11 @@ export class RidestarEngine {
       this.pushToast('Display Restored', '3D rendering resumed.', 'safe');
     });
 
-    // Studio PBR environment reflection via RoomEnvironment + PMREMGenerator
-    const pmrem = new THREE.PMREMGenerator(this.renderer);
-    this.scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
-    pmrem.dispose();
+    // Cached procedural sky PMREM environment maps for realistic day / sunset / rain / night reflections
+    this.buildDynamicEnvMaps();
+    if (this.envMaps.day) {
+      this.scene.environment = this.envMaps.day;
+    }
 
     // Warm sun key light + cool sky/ground HemisphereLight
     this.hemiLight = new THREE.HemisphereLight(0xaad8ff, 0x456330, 0.82);
@@ -451,13 +456,75 @@ export class RidestarEngine {
       this.hemiLight,
       this.world.streetLampBulbs,
       this.world.roadMaterials,
-      this.world.snowZoneCapMat
+      this.world.snowZoneCapMat,
+      this.world.volumetricLampMats,
+      this.world.nightWindowMats,
+      this.world.catEyeMats,
+      this.world.concertBeamMats
     );
     this.scene.add(this.weather.group);
 
+    // HDR Post-Processing: Emissive Bloom + Dynamic Color Grading (skipped on software GL for smooth speed)
     if (!this.isSoftwareGl) {
+      try {
+        this.postPipeline = createPostPipeline(this.renderer, this.scene, this.camera, width, height);
+        this.postPipeline.setSize(width, height, this.renderer.getPixelRatio());
+      } catch {
+        this.postPipeline = null;
+      }
       this.renderer.compile(this.scene, this.camera);
     }
+  }
+
+  private buildDynamicEnvMaps(): void {
+    const pmrem = new THREE.PMREMGenerator(this.renderer);
+    const makeSkyEnv = (top: number, horizon: number, ground: number, sunCol: number, sunPos: [number, number, number], sunStr: number) => {
+      const envScene = new THREE.Scene();
+      const skyGeo = new THREE.SphereGeometry(20, 16, 12);
+      const skyMat = new THREE.ShaderMaterial({
+        side: THREE.BackSide,
+        uniforms: {
+          uTop: { value: new THREE.Color(top) },
+          uHorizon: { value: new THREE.Color(horizon) },
+          uGround: { value: new THREE.Color(ground) },
+        },
+        vertexShader: `varying vec3 vDir; void main() { vDir = normalize(position); gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
+        fragmentShader: `
+          uniform vec3 uTop; uniform vec3 uHorizon; uniform vec3 uGround;
+          varying vec3 vDir;
+          void main() {
+            float y = vDir.y;
+            vec3 col = y >= 0.0
+              ? mix(uHorizon, uTop, pow(clamp(y, 0.0, 1.0), 0.65))
+              : mix(uHorizon, uGround, pow(clamp(-y, 0.0, 1.0), 0.55));
+            gl_FragColor = vec4(col, 1.0);
+          }
+        `,
+      });
+      envScene.add(new THREE.Mesh(skyGeo, skyMat));
+      const discGeo = new THREE.SphereGeometry(2.2, 10, 10);
+      const discMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(sunCol).multiplyScalar(sunStr) });
+      const disc = new THREE.Mesh(discGeo, discMat);
+      disc.position.set(sunPos[0], sunPos[1], sunPos[2]);
+      envScene.add(disc);
+      // Warm streetlamp-horizon bounce glow in night env
+      const tex = pmrem.fromScene(envScene, 0.04).texture;
+      skyGeo.dispose();
+      skyMat.dispose();
+      discGeo.dispose();
+      discMat.dispose();
+      return tex;
+    };
+
+    try {
+      this.envMaps.day = makeSkyEnv(0x3a82c4, 0xc2e2f7, 0x3b592c, 0xfff3d4, [8, 12, 6], 2.4);
+      this.envMaps.sunset = makeSkyEnv(0x4b356e, 0xf58b4e, 0x33241c, 0xffaa64, [-12, 4, -5], 3.2);
+      this.envMaps.rain = makeSkyEnv(0x3e4d5c, 0x7b8c9a, 0x262e33, 0xd8e5f2, [6, 10, 6], 1.3);
+      this.envMaps.night = makeSkyEnv(0x060b18, 0x162642, 0x141016, 0xffb85c, [-8, 3, 10], 2.1);
+    } catch {
+      this.envMaps.day = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+    }
+    pmrem.dispose();
   }
 
   private attachEvents(): void {
@@ -477,6 +544,7 @@ export class RidestarEngine {
     this.camera.aspect = width / height;
     this.camera.updateProjectionMatrix();
     this.renderer.setSize(width, height);
+    this.postPipeline?.setSize(width, height, this.renderer.getPixelRatio());
   }
 
   private handleKeyDown(e: KeyboardEvent): void {
@@ -552,7 +620,15 @@ export class RidestarEngine {
       this.updateSimulation(dt);
     }
 
-    this.renderer.render(this.scene, this.camera);
+    const usePost =
+      Boolean(this.postPipeline) &&
+      !this.isSoftwareGl &&
+      this.saveData.settings.graphicsQuality !== 'low';
+    if (this.postPipeline) {
+      this.postPipeline.render(usePost);
+    } else {
+      this.renderer.render(this.scene, this.camera);
+    }
 
     this.hudEmitAccum += dt;
     if (this.hudEmitAccum >= 0.14) {
@@ -574,8 +650,10 @@ export class RidestarEngine {
   };
 
   private updateSimulation(dt: number): void {
-    // 1. Update animated backwater ripples & shop beacons
+    // 1. Update animated backwater ripples, shimmering water normal map & shop beacons
     this.world.waterUniforms.uTime.value = this.simTimeSec;
+    this.world.waterNormalMap.offset.x = (this.simTimeSec * 0.025) % 1;
+    this.world.waterNormalMap.offset.y = (this.simTimeSec * 0.045) % 1;
     this.world.shopBeaconMeshes.forEach((b, idx) => {
       b.rotation.y += dt * 1.8;
       b.position.y = 1.55 + Math.sin(this.simTimeSec * 3.0 + idx) * 0.14;
@@ -680,21 +758,45 @@ export class RidestarEngine {
     this.accidentWarning =
       Math.hypot(this.busX - CHURAM_ACCIDENT_POS.x, this.busZ - CHURAM_ACCIDENT_POS.z) < 38;
 
-    // 2. Update Kochi Junction Traffic Light Lenses
+    // 2. Update Kochi Junction Traffic Light Lenses (boosted HDR emissive for bloom at night)
     const sigNS = getSignalState(this.simTimeSec, 'ns');
     const sigEW = getSignalState(this.simTimeSec, 'ew');
+    const sigGlow = this.lastWeatherState?.isNight ? 4.4 : 3.2;
     for (const tlv of this.world.trafficLightVisuals) {
       const s = tlv.axis === 'ns' ? sigNS : sigEW;
-      tlv.redMat.emissiveIntensity = s === 'red' ? 3.2 : 0.08;
-      tlv.amberMat.emissiveIntensity = s === 'amber' ? 3.2 : 0.08;
-      tlv.greenMat.emissiveIntensity = s === 'green' ? 3.2 : 0.08;
+      tlv.redMat.emissiveIntensity = s === 'red' ? sigGlow : 0.08;
+      tlv.amberMat.emissiveIntensity = s === 'amber' ? sigGlow : 0.08;
+      tlv.greenMat.emissiveIntensity = s === 'green' ? sigGlow : 0.08;
     }
 
-    // 3. Weather & Day/Night Cycle
+    // 3. Weather, Dynamic Reflection Environment & Post-Processing Grading/Bloom
     const anchorX = this.playerMode === 'driving' ? this.busX : this.charX;
     const anchorZ = this.playerMode === 'driving' ? this.busZ : this.charZ;
     const wState = this.weather.update(dt, anchorX, anchorZ);
     this.lastWeatherState = wState;
+
+    const targetEnvMood: 'day' | 'sunset' | 'rain' | 'night' =
+      wState.phase === 'night'
+        ? 'night'
+        : wState.phase === 'sunset'
+        ? 'sunset'
+        : wState.phase === 'rain' || wState.phase === 'heavy_rain' || wState.phase === 'fog'
+        ? 'rain'
+        : 'day';
+    if (targetEnvMood !== this.currentEnvMood && this.envMaps[targetEnvMood]) {
+      this.currentEnvMood = targetEnvMood;
+      this.scene.environment = this.envMaps[targetEnvMood] ?? this.scene.environment;
+    }
+
+    if (this.postPipeline) {
+      const bloomBoost =
+        this.saveData.settings.graphicsQuality === 'ultra'
+          ? 1.15
+          : this.saveData.settings.graphicsQuality === 'medium'
+          ? 0.85
+          : 1.0;
+      this.postPipeline.updateAtmosphere(wState.phase, dt, bloomBoost);
+    }
 
     // Auto-run wipers during rain if user hasn't forced them off
     const effectiveWipers = this.wipersOn || wState.rainIntensity > 0.35;
@@ -1862,6 +1964,9 @@ export class RidestarEngine {
       this.sunLight.castShadow = !this.isSoftwareGl;
       this.renderer.shadowMap.enabled = !this.isSoftwareGl;
     }
+    const w = Math.max(1, this.container.clientWidth || window.innerWidth);
+    const h = Math.max(1, this.container.clientHeight || window.innerHeight);
+    this.postPipeline?.setSize(w, h, this.renderer.getPixelRatio());
   }
 
   public async enableTiltControls(): Promise<boolean> {
@@ -2159,6 +2264,8 @@ export class RidestarEngine {
     this.traffic?.dispose();
     this.world?.dispose();
     this.textures?.dispose();
+    this.postPipeline?.dispose();
+    Object.values(this.envMaps).forEach((tex) => tex?.dispose());
     this.renderer?.dispose();
   }
 }

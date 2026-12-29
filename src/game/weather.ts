@@ -30,7 +30,11 @@ export class WeatherSystem {
     private readonly hemiLight: THREE.HemisphereLight,
     private readonly streetLampBulbs: THREE.MeshStandardMaterial[],
     private readonly roadMaterials: THREE.MeshStandardMaterial[],
-    private readonly snowZoneCapMat: THREE.MeshStandardMaterial
+    private readonly snowZoneCapMat: THREE.MeshStandardMaterial,
+    private readonly volumetricLampMats: THREE.MeshBasicMaterial[] = [],
+    private readonly nightWindowMats: THREE.MeshStandardMaterial[] = [],
+    private readonly catEyeMats: THREE.MeshStandardMaterial[] = [],
+    private readonly concertBeamMats: THREE.MeshBasicMaterial[] = []
   ) {
     // Rain particle streaks
     this.rainPositions = new Float32Array(this.rainCount * 3);
@@ -110,6 +114,11 @@ export class WeatherSystem {
     let hemiGround = 0x456330;
     let rainIntensity = 0;
     let lampGlow = 0.08;
+    let lampConeOpacity = 0.0;
+    let windowGlow = 0.0;
+    let catEyeGlow = 0.16;
+    let concertOpacity = 0.14;
+    let envIntensity = 0.9;
     let roadWetRoughness = 0.88;
     let timeOfDayLabel = 'Afternoon';
     let isNight = false;
@@ -122,6 +131,7 @@ export class WeatherSystem {
         sunIntensity = 1.65;
         sunColor = 0xffe4bc;
         sunPos = [95, 36, 40];
+        envIntensity = 0.95;
         timeOfDayLabel = 'Morning';
         break;
       case 'summer':
@@ -131,6 +141,7 @@ export class WeatherSystem {
         sunIntensity = 2.15;
         sunColor = 0xfff4d6;
         sunPos = [60, 96, 48];
+        envIntensity = 1.05;
         timeOfDayLabel = 'Summer Day';
         break;
       case 'rain':
@@ -141,8 +152,13 @@ export class WeatherSystem {
         sunColor = 0xcad8e6;
         hemiIntensity = 0.65;
         rainIntensity = 0.72;
-        roadWetRoughness = 0.28;
-        lampGlow = 0.85;
+        roadWetRoughness = 0.18;
+        lampGlow = 1.9;
+        lampConeOpacity = 0.09;
+        windowGlow = 0.65;
+        catEyeGlow = 1.25;
+        concertOpacity = 0.28;
+        envIntensity = 0.9;
         timeOfDayLabel = 'Monsoon Rain';
         break;
       case 'heavy_rain':
@@ -153,8 +169,13 @@ export class WeatherSystem {
         sunColor = 0xa0b4c8;
         hemiIntensity = 0.5;
         rainIntensity = 1.0;
-        roadWetRoughness = 0.2;
-        lampGlow = 1.3;
+        roadWetRoughness = 0.12;
+        lampGlow = 2.7;
+        lampConeOpacity = 0.15;
+        windowGlow = 1.1;
+        catEyeGlow = 1.85;
+        concertOpacity = 0.34;
+        envIntensity = 0.82;
         timeOfDayLabel = 'Heavy Rain';
         break;
       case 'fog':
@@ -163,6 +184,9 @@ export class WeatherSystem {
         fogDensity = 0.0125;
         sunIntensity = 0.9;
         hemiIntensity = 0.75;
+        lampGlow = 1.2;
+        lampConeOpacity = 0.1;
+        envIntensity = 0.78;
         timeOfDayLabel = 'Misty Fog';
         break;
       case 'snow':
@@ -173,6 +197,7 @@ export class WeatherSystem {
         sunIntensity = inMountainSnow ? 1.35 : 1.75;
         sunColor = 0xeaf4ff;
         hemiIntensity = 0.88;
+        envIntensity = 1.0;
         timeOfDayLabel = inMountainSnow ? 'High-Range Snow' : 'Cool Breeze';
         break;
       case 'sunset':
@@ -185,20 +210,31 @@ export class WeatherSystem {
         hemiIntensity = 0.58;
         hemiSky = 0xffb38a;
         hemiGround = 0x3a2e25;
-        lampGlow = 1.4;
+        lampGlow = 2.2;
+        lampConeOpacity = 0.13;
+        windowGlow = 0.95;
+        catEyeGlow = 1.4;
+        concertOpacity = 0.32;
+        envIntensity = 0.95;
         timeOfDayLabel = 'Sunset';
         break;
       case 'night':
-        targetSky = 0x0b1322;
-        targetFog = 0x0f1829;
-        fogDensity = 0.0052;
-        sunIntensity = 0.34;
+        targetSky = 0x09101f;
+        targetFog = 0x0c1526;
+        fogDensity = 0.005;
+        sunIntensity = 0.38;
         sunColor = 0x8faeff;
         sunPos = [-45, 70, -50];
-        hemiIntensity = 0.32;
-        hemiSky = 0x2a3f66;
-        hemiGround = 0x151a20;
-        lampGlow = 2.6;
+        hemiIntensity = 0.34;
+        hemiSky = 0x2c446e;
+        hemiGround = 0x151a22;
+        lampGlow = 3.8;
+        lampConeOpacity = 0.22;
+        windowGlow = 1.85;
+        catEyeGlow = 2.8;
+        concertOpacity = 0.44;
+        roadWetRoughness = 0.42;
+        envIntensity = 0.55;
         isNight = true;
         timeOfDayLabel = 'Night';
         break;
@@ -209,6 +245,11 @@ export class WeatherSystem {
     this.skyColor.lerp(new THREE.Color(targetSky), lerpSpeed);
     this.fogColor.lerp(new THREE.Color(targetFog), lerpSpeed);
     this.scene.background = this.skyColor;
+    this.scene.environmentIntensity = THREE.MathUtils.lerp(
+      this.scene.environmentIntensity,
+      envIntensity,
+      lerpSpeed
+    );
     if (this.scene.fog instanceof THREE.FogExp2) {
       this.scene.fog.color.copy(this.fogColor);
       this.scene.fog.density = THREE.MathUtils.lerp(this.scene.fog.density, fogDensity, lerpSpeed);
@@ -223,6 +264,18 @@ export class WeatherSystem {
 
     for (const mat of this.streetLampBulbs) {
       mat.emissiveIntensity = THREE.MathUtils.lerp(mat.emissiveIntensity, lampGlow, lerpSpeed);
+    }
+    for (const vm of this.volumetricLampMats) {
+      vm.opacity = THREE.MathUtils.lerp(vm.opacity, lampConeOpacity, lerpSpeed);
+    }
+    for (const wm of this.nightWindowMats) {
+      wm.emissiveIntensity = THREE.MathUtils.lerp(wm.emissiveIntensity, windowGlow, lerpSpeed);
+    }
+    for (const cm of this.catEyeMats) {
+      cm.emissiveIntensity = THREE.MathUtils.lerp(cm.emissiveIntensity, catEyeGlow, lerpSpeed);
+    }
+    for (const bm of this.concertBeamMats) {
+      bm.opacity = THREE.MathUtils.lerp(bm.opacity, concertOpacity, lerpSpeed);
     }
     for (const rMat of this.roadMaterials) {
       rMat.roughness = THREE.MathUtils.lerp(rMat.roughness, roadWetRoughness, lerpSpeed);

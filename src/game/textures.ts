@@ -26,19 +26,118 @@ function finalizeTexture(
   return tex;
 }
 
+function heightToNormalCanvas(
+  heightData: Float32Array,
+  size: number,
+  strength: number
+): HTMLCanvasElement {
+  const [nCanvas, nCtx] = makeCanvas(size, size);
+  const img = nCtx.createImageData(size, size);
+  const d = img.data;
+  const mask = size - 1;
+  for (let y = 0; y < size; y++) {
+    const ym = (y - 1) & mask;
+    const yp = (y + 1) & mask;
+    for (let x = 0; x < size; x++) {
+      const xm = (x - 1) & mask;
+      const xp = (x + 1) & mask;
+      const tl = heightData[ym * size + xm];
+      const t = heightData[ym * size + x];
+      const tr = heightData[ym * size + xp];
+      const l = heightData[y * size + xm];
+      const r = heightData[y * size + xp];
+      const bl = heightData[yp * size + xm];
+      const b = heightData[yp * size + x];
+      const br = heightData[yp * size + xp];
+      const dx = (tr + 2 * r + br - (tl + 2 * l + bl)) * strength;
+      const dy = (bl + 2 * b + br - (tl + 2 * t + tr)) * strength;
+      const nx = -dx;
+      const ny = -dy;
+      const nz = 1.0;
+      const invLen = 1 / Math.sqrt(nx * nx + ny * ny + nz * nz);
+      const idx = (y * size + x) * 4;
+      d[idx] = Math.round((nx * invLen * 0.5 + 0.5) * 255);
+      d[idx + 1] = Math.round((ny * invLen * 0.5 + 0.5) * 255);
+      d[idx + 2] = Math.round((nz * invLen * 0.5 + 0.5) * 255);
+      d[idx + 3] = 255;
+    }
+  }
+  nCtx.putImageData(img, 0, 0);
+  return nCanvas;
+}
+
+function makeHashNoise(size: number, seed: number): Float32Array {
+  const out = new Float32Array(size * size);
+  for (let i = 0; i < out.length; i++) {
+    const s = Math.sin((i + 1) * 12.9898 + seed * 78.233) * 43758.5453;
+    out[i] = s - Math.floor(s);
+  }
+  return out;
+}
+
+function makeTileableFbm(size: number, seed: number, octaves = 3): Float32Array {
+  const out = new Float32Array(size * size);
+  const grid = new Float32Array(size * size);
+  for (let i = 0; i < grid.length; i++) {
+    const s = Math.sin((i + 17) * 91.345 + seed * 41.721) * 29483.219;
+    grid[i] = s - Math.floor(s);
+  }
+  const mask = size - 1;
+  let amp = 0.5;
+  let norm = 0;
+  for (let o = 0; o < octaves; o++) {
+    const step = Math.max(1, size >> (o + 3));
+    for (let y = 0; y < size; y++) {
+      const y0 = Math.floor(y / step) * step;
+      const y1 = (y0 + step) & mask;
+      const fy = (y - y0) / step;
+      const sy = fy * fy * (3 - 2 * fy);
+      for (let x = 0; x < size; x++) {
+        const x0 = Math.floor(x / step) * step;
+        const x1 = (x0 + step) & mask;
+        const fx = (x - x0) / step;
+        const sx = fx * fx * (3 - 2 * fx);
+        const v00 = grid[y0 * size + x0];
+        const v10 = grid[y0 * size + x1];
+        const v01 = grid[y1 * size + x0];
+        const v11 = grid[y1 * size + x1];
+        const top = v00 + (v10 - v00) * sx;
+        const bot = v01 + (v11 - v01) * sx;
+        out[y * size + x] += (top + (bot - top) * sy) * amp;
+      }
+    }
+    norm += amp;
+    amp *= 0.5;
+  }
+  for (let i = 0; i < out.length; i++) out[i] /= norm;
+  return out;
+}
+
 export interface ProceduralTexturePack {
   roadMain: THREE.CanvasTexture;
   roadHighway: THREE.CanvasTexture;
   roadRoughness: THREE.CanvasTexture;
+  roadNormal: THREE.CanvasTexture;
+  dirtAlbedo: THREE.CanvasTexture;
+  dirtNormal: THREE.CanvasTexture;
   sidewalk: THREE.CanvasTexture;
+  sidewalkNormal: THREE.CanvasTexture;
   grass: THREE.CanvasTexture;
+  grassNormal: THREE.CanvasTexture;
   roofTile: THREE.CanvasTexture;
+  roofTileNormal: THREE.CanvasTexture;
   wallCream: THREE.CanvasTexture;
   wallOchre: THREE.CanvasTexture;
   wallTeal: THREE.CanvasTexture;
   wallBrick: THREE.CanvasTexture;
+  wallNormal: THREE.CanvasTexture;
   concrete: THREE.CanvasTexture;
   wood: THREE.CanvasTexture;
+  woodNormal: THREE.CanvasTexture;
+  rockNormal: THREE.CanvasTexture;
+  waterNormal: THREE.CanvasTexture;
+  volumetricCone: THREE.CanvasTexture;
+  lightPool: THREE.CanvasTexture;
   contactShadow: THREE.CanvasTexture;
   zebra: THREE.CanvasTexture;
   shopFloor: THREE.CanvasTexture;
@@ -233,19 +332,166 @@ export function createProceduralTextures(maxAnisotropy: number): ProceduralTextu
   }
   const shopFloor = finalizeTexture(sfCanvas, aniso, 2, 2);
 
+  // 12. Procedural PBR Normal Maps (linear NoColorSpace, max anisotropy)
+  const nSize = 128;
+
+  // Asphalt micro-aggregate + subtle longitudinal tire track relief
+  const roadNoise = makeHashNoise(nSize, 1.3);
+  const roadH = new Float32Array(nSize * nSize);
+  for (let y = 0; y < nSize; y++) {
+    for (let x = 0; x < nSize; x++) {
+      const u = x / nSize;
+      const trackDip =
+        Math.exp(-Math.pow((u - 0.23) * 14, 2)) +
+        Math.exp(-Math.pow((u - 0.37) * 14, 2)) +
+        Math.exp(-Math.pow((u - 0.63) * 14, 2)) +
+        Math.exp(-Math.pow((u - 0.77) * 14, 2));
+      roadH[y * nSize + x] = roadNoise[y * nSize + x] * 0.72 - trackDip * 0.18;
+    }
+  }
+  const roadNormal = finalizeTexture(heightToNormalCanvas(roadH, nSize, 1.7), aniso, 1, 1, false);
+
+  // Red laterite Kerala dirt/mud road albedo + normal
+  const [dCanvas, dCtx] = makeCanvas(256, 256);
+  dCtx.fillStyle = '#8b4e2d';
+  dCtx.fillRect(0, 0, 256, 256);
+  for (let i = 0; i < 4200; i++) {
+    const x = Math.random() * 256;
+    const y = Math.random() * 256;
+    const shade = Math.floor((Math.random() - 0.5) * 44);
+    dCtx.fillStyle = `rgb(${139 + shade},${78 + Math.floor(shade * 0.65)},${45 + Math.floor(shade * 0.5)})`;
+    dCtx.fillRect(x, y, 2 + Math.random() * 3, 2 + Math.random() * 3);
+  }
+  // Subtle wheel ruts
+  dCtx.fillStyle = 'rgba(48,24,12,0.28)';
+  dCtx.fillRect(46, 0, 34, 256);
+  dCtx.fillRect(176, 0, 34, 256);
+  const dirtAlbedo = finalizeTexture(dCanvas, aniso, 1, 8);
+  const dirtFbm = makeTileableFbm(nSize, 3.7, 3);
+  const dirtNoise = makeHashNoise(nSize, 4.9);
+  const dirtH = new Float32Array(nSize * nSize);
+  for (let i = 0; i < dirtH.length; i++) dirtH[i] = dirtFbm[i] * 0.68 + dirtNoise[i] * 0.32;
+  const dirtNormal = finalizeTexture(heightToNormalCanvas(dirtH, nSize, 2.4), aniso, 1, 8, false);
+
+  // Grass micro-relief normal
+  const grassFbm = makeTileableFbm(nSize, 8.1, 3);
+  const grassNoise = makeHashNoise(nSize, 9.4);
+  const grassH = new Float32Array(nSize * nSize);
+  for (let i = 0; i < grassH.length; i++) grassH[i] = grassFbm[i] * 0.5 + grassNoise[i] * 0.5;
+  const grassNormal = finalizeTexture(heightToNormalCanvas(grassH, nSize, 1.85), aniso, 28, 28, false);
+
+  // Sidewalk interlocking paver joints normal
+  const swH = new Float32Array(nSize * nSize);
+  for (let y = 0; y < nSize; y++) {
+    for (let x = 0; x < nSize; x++) {
+      const gx = x % 16;
+      const gy = y % 16;
+      const bevel = gx === 0 || gy === 0 || gx === 15 || gy === 15 ? 0.15 : 0.85;
+      swH[y * nSize + x] = bevel + (Math.sin(x * 1.7 + y * 2.3) * 0.04);
+    }
+  }
+  const sidewalkNormal = finalizeTexture(heightToNormalCanvas(swH, nSize, 2.2), aniso, 2, 2, false);
+
+  // Mangalore terracotta tile ridges normal
+  const rtH = new Float32Array(nSize * nSize);
+  for (let y = 0; y < nSize; y++) {
+    const row = Math.floor(y / 12);
+    const ry = (y % 12) / 12;
+    const off = (row % 2) * 5;
+    for (let x = 0; x < nSize; x++) {
+      const rx = ((x + off) % 10) / 10;
+      const arch = Math.sin(rx * Math.PI) * 0.65;
+      const overlap = ry > 0.88 ? 0.12 : 0.3 + ry * 0.55;
+      rtH[y * nSize + x] = arch * 0.65 + overlap * 0.35;
+    }
+  }
+  const roofTileNormal = finalizeTexture(heightToNormalCanvas(rtH, nSize, 2.6), aniso, 2, 2, false);
+
+  // Weathered plaster wall normal
+  const wallFbm = makeTileableFbm(nSize, 12.2, 3);
+  const wallNormal = finalizeTexture(heightToNormalCanvas(wallFbm, nSize, 1.35), aniso, 1, 1, false);
+
+  // Teak wood grain normal
+  const woodH = new Float32Array(nSize * nSize);
+  const woodNoise = makeHashNoise(nSize, 15.6);
+  for (let y = 0; y < nSize; y++) {
+    for (let x = 0; x < nSize; x++) {
+      const plank = y % 16 === 0 ? -0.35 : 0;
+      woodH[y * nSize + x] =
+        0.5 + Math.sin(y * 0.45 + Math.sin(x * 0.12) * 1.4) * 0.25 + woodNoise[y * nSize + x] * 0.12 + plank;
+    }
+  }
+  const woodNormal = finalizeTexture(heightToNormalCanvas(woodH, nSize, 1.9), aniso, 1, 1, false);
+
+  // Rock normal map
+  const rockFbm = makeTileableFbm(nSize, 21.8, 4);
+  const rockNormal = finalizeTexture(heightToNormalCanvas(rockFbm, nSize, 2.8), aniso, 1, 1, false);
+
+  // Tileable animated water ripple normal map
+  const waterH = new Float32Array(nSize * nSize);
+  for (let y = 0; y < nSize; y++) {
+    const v = (y / nSize) * Math.PI * 2;
+    for (let x = 0; x < nSize; x++) {
+      const u = (x / nSize) * Math.PI * 2;
+      waterH[y * nSize + x] =
+        Math.sin(u * 2 + Math.cos(v * 3) * 0.8) * 0.28 +
+        Math.cos(v * 4 - Math.sin(u * 2) * 0.7) * 0.24 +
+        Math.sin((u + v) * 5) * 0.14 +
+        Math.cos((u * 3 - v * 2) * 2) * 0.12;
+    }
+  }
+  const waterNormal = finalizeTexture(heightToNormalCanvas(waterH, nSize, 1.9), aniso, 2, 16, false);
+
+  // Soft vertical gradient texture for volumetric light cones
+  const [vcCanvas, vcCtx] = makeCanvas(64, 256);
+  const vcGrad = vcCtx.createLinearGradient(0, 0, 0, 256);
+  vcGrad.addColorStop(0.0, 'rgba(255,244,210,0.85)');
+  vcGrad.addColorStop(0.18, 'rgba(255,232,182,0.45)');
+  vcGrad.addColorStop(0.65, 'rgba(255,214,150,0.12)');
+  vcGrad.addColorStop(1.0, 'rgba(255,214,150,0.0)');
+  vcCtx.fillStyle = vcGrad;
+  vcCtx.fillRect(0, 0, 64, 256);
+  const volumetricCone = new THREE.CanvasTexture(vcCanvas);
+  volumetricCone.colorSpace = THREE.SRGBColorSpace;
+  volumetricCone.needsUpdate = true;
+
+  // Soft radial light pool disc for nighttime road illumination beneath streetlamps
+  const [lpCanvas, lpCtx] = makeCanvas(128, 128);
+  const lpGrad = lpCtx.createRadialGradient(64, 64, 4, 64, 64, 62);
+  lpGrad.addColorStop(0.0, 'rgba(255,220,145,0.75)');
+  lpGrad.addColorStop(0.45, 'rgba(255,196,105,0.32)');
+  lpGrad.addColorStop(1.0, 'rgba(255,180,85,0.0)');
+  lpCtx.fillStyle = lpGrad;
+  lpCtx.fillRect(0, 0, 128, 128);
+  const lightPool = new THREE.CanvasTexture(lpCanvas);
+  lightPool.colorSpace = THREE.SRGBColorSpace;
+  lightPool.needsUpdate = true;
+
   return {
     roadMain,
     roadHighway,
     roadRoughness,
+    roadNormal,
+    dirtAlbedo,
+    dirtNormal,
     sidewalk,
+    sidewalkNormal,
     grass,
+    grassNormal,
     roofTile,
+    roofTileNormal,
     wallCream,
     wallOchre,
     wallTeal,
     wallBrick,
+    wallNormal,
     concrete,
     wood,
+    woodNormal,
+    rockNormal,
+    waterNormal,
+    volumetricCone,
+    lightPool,
     contactShadow,
     zebra,
     shopFloor,
@@ -254,15 +500,27 @@ export function createProceduralTextures(maxAnisotropy: number): ProceduralTextu
         roadMain,
         roadHighway,
         roadRoughness,
+        roadNormal,
+        dirtAlbedo,
+        dirtNormal,
         sidewalk,
+        sidewalkNormal,
         grass,
+        grassNormal,
         roofTile,
+        roofTileNormal,
         wallCream,
         wallOchre,
         wallTeal,
         wallBrick,
+        wallNormal,
         concrete,
         wood,
+        woodNormal,
+        rockNormal,
+        waterNormal,
+        volumetricCone,
+        lightPool,
         contactShadow,
         zebra,
         shopFloor,

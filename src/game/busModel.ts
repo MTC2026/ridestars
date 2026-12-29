@@ -168,24 +168,27 @@ export function createKeralaBusRig(
 
   const paintMat = new THREE.MeshPhysicalMaterial({
     color: initialCustom.primaryColor,
-    roughness: 0.34,
-    metalness: 0.25,
-    clearcoat: 0.72,
-    clearcoatRoughness: 0.18,
+    roughness: 0.28,
+    metalness: 0.3,
+    clearcoat: 0.85,
+    clearcoatRoughness: 0.14,
+    envMapIntensity: 1.45,
   });
 
   const sidePanelMat = new THREE.MeshPhysicalMaterial({
     map: sideLiveryTex,
-    roughness: 0.34,
-    metalness: 0.18,
-    clearcoat: 0.65,
-    clearcoatRoughness: 0.2,
+    roughness: 0.3,
+    metalness: 0.22,
+    clearcoat: 0.78,
+    clearcoatRoughness: 0.16,
+    envMapIntensity: 1.38,
   });
 
   const secondaryMat = new THREE.MeshStandardMaterial({
     color: initialCustom.secondaryColor,
-    roughness: 0.42,
-    metalness: 0.15,
+    roughness: 0.38,
+    metalness: 0.18,
+    envMapIntensity: 1.2,
   });
 
   const trimDarkMat = new THREE.MeshStandardMaterial({
@@ -195,18 +198,21 @@ export function createKeralaBusRig(
   });
 
   const chromeMat = new THREE.MeshStandardMaterial({
-    color: 0xdbe2ea,
-    roughness: 0.16,
-    metalness: 0.92,
+    color: 0xe6ecf2,
+    roughness: 0.1,
+    metalness: 0.96,
+    envMapIntensity: 1.85,
   });
 
   const glassMat = new THREE.MeshPhysicalMaterial({
     color: 0x89a9be,
-    roughness: 0.08,
-    metalness: 0.05,
+    roughness: 0.05,
+    metalness: 0.08,
     transparent: true,
-    opacity: isSoftwareGl ? 0.32 : 0.38,
+    opacity: isSoftwareGl ? 0.32 : 0.4,
     clearcoat: 1.0,
+    clearcoatRoughness: 0.06,
+    envMapIntensity: 1.65,
     depthWrite: false,
   });
 
@@ -504,19 +510,20 @@ export function createKeralaBusRig(
   hlR.position.set(0.9, 1.04, -5.36);
   defaultBody.add(hlR);
 
-  // Subtle volumetric headlight beams for rain/night
+  // Soft gradient volumetric headlight beams for rain/night
   const headlightBeamGroup = new THREE.Group();
   const beamMat = new THREE.MeshBasicMaterial({
-    color: 0xfff4c2,
+    color: 0xfff0b8,
+    alphaMap: textures.volumetricCone,
     transparent: true,
-    opacity: 0.12,
+    opacity: 0.22,
     depthWrite: false,
     side: THREE.DoubleSide,
     blending: THREE.AdditiveBlending,
   });
-  const beamGeo = new THREE.ConeGeometry(3.1, 16, 16, 1, true);
+  const beamGeo = new THREE.ConeGeometry(3.8, 22, 18, 1, true);
   beamGeo.rotateX(Math.PI / 2);
-  beamGeo.translate(0, 0, -8);
+  beamGeo.translate(0, 0, -11);
   const beamL = new THREE.Mesh(beamGeo, beamMat);
   beamL.position.set(-0.9, 1.04, -5.4);
   headlightBeamGroup.add(beamL);
@@ -968,21 +975,21 @@ export function createKeralaBusRig(
         headlightSpotRight.intensity = 0;
         headlightBeamGroup.visible = false;
       } else if (mode === 'low') {
-        headlightLeftMat.emissiveIntensity = 1.6;
-        headlightRightMat.emissiveIntensity = 1.6;
-        headlightSpotLeft.intensity = isSoftwareGl ? 10 : 32;
-        headlightSpotRight.intensity = isSoftwareGl ? 10 : 32;
-        headlightSpotLeft.distance = 44;
-        headlightSpotRight.distance = 44;
-        beamMat.opacity = 0.07;
+        headlightLeftMat.emissiveIntensity = 2.4;
+        headlightRightMat.emissiveIntensity = 2.4;
+        headlightSpotLeft.intensity = isSoftwareGl ? 10 : 38;
+        headlightSpotRight.intensity = isSoftwareGl ? 10 : 38;
+        headlightSpotLeft.distance = 48;
+        headlightSpotRight.distance = 48;
+        beamMat.opacity = 0.16;
       } else {
-        headlightLeftMat.emissiveIntensity = 2.6;
-        headlightRightMat.emissiveIntensity = 2.6;
-        headlightSpotLeft.intensity = isSoftwareGl ? 18 : 65;
-        headlightSpotRight.intensity = isSoftwareGl ? 18 : 65;
-        headlightSpotLeft.distance = 72;
-        headlightSpotRight.distance = 72;
-        beamMat.opacity = 0.12;
+        headlightLeftMat.emissiveIntensity = 3.8;
+        headlightRightMat.emissiveIntensity = 3.8;
+        headlightSpotLeft.intensity = isSoftwareGl ? 18 : 78;
+        headlightSpotRight.intensity = isSoftwareGl ? 18 : 78;
+        headlightSpotLeft.distance = 82;
+        headlightSpotRight.distance = 82;
+        beamMat.opacity = 0.28;
       }
     },
     updateVisuals: (p) => {
@@ -1018,15 +1025,15 @@ export function createKeralaBusRig(
         wiperRight.rotation.z = -0.35 + Math.sin(p.wiperPhase) * 0.72;
       }
 
-      // Lights & Indicators
-      brakeLightMat.emissiveIntensity = p.braking ? 3.2 : 0.28;
+      // Lights & Indicators (HDR emissive values feed bloom crisply at night!)
+      brakeLightMat.emissiveIntensity = p.braking ? 4.4 : p.interiorLit ? 1.15 : 0.28;
       const indL = p.blinkOn && (p.indicator === 'left' || p.indicator === 'hazard');
       const indR = p.blinkOn && (p.indicator === 'right' || p.indicator === 'hazard');
-      indicatorLeftMat.emissiveIntensity = indL ? 3.0 : 0.0;
-      indicatorRightMat.emissiveIntensity = indR ? 3.0 : 0.0;
+      indicatorLeftMat.emissiveIntensity = indL ? 3.8 : 0.0;
+      indicatorRightMat.emissiveIntensity = indR ? 3.8 : 0.0;
 
-      cabinLightMat.emissiveIntensity = p.interiorLit ? 1.4 : 0.1;
-      interiorLight.intensity = p.interiorLit && !isSoftwareGl ? 3.5 : p.interiorLit ? 1.4 : 0;
+      cabinLightMat.emissiveIntensity = p.interiorLit ? 2.1 : 0.1;
+      interiorLight.intensity = p.interiorLit && !isSoftwareGl ? 4.2 : p.interiorLit ? 1.6 : 0;
       // Show volumetric headlight cone beams only when dark/rainy (never distracting floating cones in bright sun!)
       headlightBeamGroup.visible = !isModActive && headlightMode !== 'off' && p.interiorLit;
     },
